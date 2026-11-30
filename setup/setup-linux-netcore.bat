@@ -1,6 +1,6 @@
 ::@echo off
 
-set version=10.5
+set version=10.6
 set dst=wexflow
 set zip=wexflow-%version%-linux-netcore.zip
 set dstDir=.\%dst%
