@@ -160,6 +160,7 @@ namespace Wexflow.Server
             UpdateUsernameAndEmailAndUserProfile();
             DeleteUser();
             ResetPassword();
+            ConfirmPasswordReset();
 
             //
             // Profiles
@@ -242,12 +243,24 @@ namespace Wexflow.Server
                 var username = o.Value<string>("username");
                 var password = o.Value<string>("password");
                 var stayConnected = o.Value<bool>("stayConnected");
+                var clientIp = AuthRateLimiter.GetClientIp(context);
+
+                if (AuthRateLimiter.IsLoginBlocked(username, clientIp, out var retryAfterSeconds))
+                {
+                    context.Response.Headers["Retry-After"] = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+                    context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync(JsonConvert.SerializeObject(new { error = "Too many login attempts. Please try again later." }));
+                    return;
+                }
 
                 if (!string.IsNullOrWhiteSpace(username) && !string.IsNullOrWhiteSpace(password))
                 {
                     var user = WexflowServer.WexflowEngine.GetUser(username);
                     if (user != null && PasswordHasher.VerifyPassword(password, user.Password))
                     {
+                        AuthRateLimiter.ResetLoginAttempts(username, clientIp);
+
                         var token = JwtHelper.GenerateToken(username, _jwtExpireAtMinutes, stayConnected);
 
                         var expireMinutes = int.TryParse(_config["JwtExpireAtMinutes"], out var res) ? res : 1440;
@@ -267,6 +280,7 @@ namespace Wexflow.Server
                     }
                 }
 
+                AuthRateLimiter.RecordFailedLogin(username, clientIp);
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             });
         }
@@ -3374,13 +3388,28 @@ namespace Wexflow.Server
         }
 
         /// <summary>
-        /// Resets a password.
+        /// Initiates a two-step password reset by emailing a single-use confirmation link.
         /// </summary>
         private void ResetPassword()
         {
             _ = _endpoints.MapPost(GetPattern("reset-password"), async context =>
             {
                 var username = context.Request.Query["u"].ToString();
+                var clientIp = AuthRateLimiter.GetClientIp(context);
+
+                if (string.IsNullOrWhiteSpace(username))
+                {
+                    await WriteFalse(context);
+                    return;
+                }
+
+                if (!AuthRateLimiter.TryConsumeResetQuota(username, clientIp, out var retryAfterSeconds))
+                {
+                    context.Response.Headers["Retry-After"] = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+                    context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                    await WriteFalse(context);
+                    return;
+                }
 
                 var user = WexflowServer.WexflowEngine.GetUser(username);
 
@@ -3388,12 +3417,14 @@ namespace Wexflow.Server
                 {
                     try
                     {
-                        var newPassword = $"wexflow{GenerateRandomNumber()}";
-                        var newPasswordHash = Db.HashPassword(newPassword);
+                        var token = AuthRateLimiter.IssuePasswordResetToken(user.Username);
+                        var resetLink = BuildPasswordResetLink(context, token);
 
-                        // Send email
-                        var subject = $"Wexflow - Password reset of user {username}";
-                        var body = $"Your new password is: {newPassword}";
+                        var subject = $"Wexflow - Password reset for user {user.Username}";
+                        var lifetimeMinutes = int.TryParse(WexflowServer.Config["ResetTokenLifetimeMinutes"], out var mins) && mins > 0 ? mins : 30;
+                        var body = $"A password reset was requested for your Wexflow account ({user.Username}).\n\n" +
+                                   $"Open the following link within {lifetimeMinutes} minutes to set a new password:\n{resetLink}\n\n" +
+                                   "If you did not request this reset, you can safely ignore this email. Your password has not been changed.";
 
                         var host = WexflowServer.Config["Smtp.Host"];
                         var port = int.Parse(WexflowServer.Config["Smtp.Port"] ?? throw new InvalidOperationException("Smtp.Port setting not found"));
@@ -3403,12 +3434,6 @@ namespace Wexflow.Server
                         var from = WexflowServer.Config["Smtp.From"];
 
                         Send(host, port, enableSsl, smtpUser, smtpPassword, user.Email, from, subject, body);
-
-                        // Update password
-                        WexflowServer.WexflowEngine.UpdatePassword(username, newPasswordHash);
-
-                        await WriteTrue(context);
-                        return;
                     }
                     catch (Exception e)
                     {
@@ -3417,8 +3442,97 @@ namespace Wexflow.Server
                     }
                 }
 
-                await WriteFalse(context);
+                // Always return true when no SMTP error occurred to prevent username/email enumeration
+                await WriteTrue(context);
             });
+        }
+
+        /// <summary>
+        /// Completes a password reset using a single-use token and sets a new password.
+        /// </summary>
+        private void ConfirmPasswordReset()
+        {
+            _ = _endpoints.MapPost(GetPattern("confirm-password-reset"), async context =>
+            {
+                try
+                {
+                    var clientIp = AuthRateLimiter.GetClientIp(context);
+                    if (!AuthRateLimiter.TryConsumeConfirmQuota(clientIp, out var retryAfterSeconds))
+                    {
+                        context.Response.Headers["Retry-After"] = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+                        context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                        await WriteFalse(context);
+                        return;
+                    }
+
+                    var json = await GetBodyAsync(context);
+                    var o = JObject.Parse(json);
+                    var token = o.Value<string>("token");
+                    var newPassword = o.Value<string>("newPassword");
+
+                    if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 12)
+                    {
+                        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                        await WriteFalse(context);
+                        return;
+                    }
+
+                    if (!AuthRateLimiter.TryConsumePasswordResetToken(token, out var username))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                        await WriteFalse(context);
+                        return;
+                    }
+
+                    var user = WexflowServer.WexflowEngine.GetUser(username);
+                    if (user == null)
+                    {
+                        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                        await WriteFalse(context);
+                        return;
+                    }
+
+                    var newPasswordHash = Db.HashPassword(newPassword);
+                    WexflowServer.WexflowEngine.UpdatePassword(username, newPasswordHash);
+                    AuthRateLimiter.ResetLoginAttempts(username, clientIp);
+
+                    await WriteTrue(context);
+                }
+                catch (Exception e)
+                {
+                    await Error(context, e);
+                }
+            });
+        }
+
+        private static string BuildPasswordResetLink(HttpContext context, string token)
+        {
+            var encodedToken = Uri.EscapeDataString(token);
+
+            // 1. Optional explicit frontend URL in appsettings.json (e.g., "AdminUrl": "https://wexflow.example.com")
+            var configuredAdminUrl = WexflowServer.Config["AdminUrl"];
+            if (!string.IsNullOrWhiteSpace(configuredAdminUrl))
+            {
+                return $"{configuredAdminUrl.TrimEnd('/')}/forgot-password.html?token={encodedToken}";
+            }
+
+            // 2. Use the Referer page URL if the request came from forgot-password.html
+            var referer = context.Request.Headers["Referer"].ToString();
+            if (Uri.TryCreate(referer, UriKind.Absolute, out var refererUri) &&
+                refererUri.AbsolutePath.EndsWith("forgot-password.html", StringComparison.OrdinalIgnoreCase))
+            {
+                var basePageUrl = refererUri.GetLeftPart(UriPartial.Path);
+                return $"{basePageUrl}?token={encodedToken}";
+            }
+
+            // 3. Fallback to Origin or current server host
+            var origin = context.Request.Headers["Origin"].ToString();
+            if (Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
+            {
+                return $"{originUri.GetLeftPart(UriPartial.Authority)}/forgot-password.html?token={encodedToken}";
+            }
+
+            return $"{context.Request.Scheme}://{context.Request.Host}/forgot-password.html?token={encodedToken}";
         }
 
         /// <summary>

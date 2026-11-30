@@ -159,6 +159,7 @@ namespace Wexflow.Server
             UpdateUsernameAndEmailAndUserProfile();
             DeleteUser();
             ResetPassword();
+            ConfirmPasswordReset();
 
             //
             // Profiles
@@ -214,12 +215,21 @@ namespace Wexflow.Server
                 var username = o.Value<string>("username");
                 var password = o.Value<string>("password");
                 var stayConnected = o.Value<bool>("stayConnected");
+                var clientIp = AuthRateLimiter.GetClientIp(Request);
+
+                if (AuthRateLimiter.IsLoginBlocked(username, clientIp, out var retryAfterSeconds))
+                {
+                    return Response.AsJson(new { error = "Too many login attempts. Please try again later." }, (Nancy.HttpStatusCode)429)
+                        .WithHeader("Retry-After", retryAfterSeconds.ToString(CultureInfo.InvariantCulture));
+                }
 
                 if (!string.IsNullOrWhiteSpace(username) && !string.IsNullOrWhiteSpace(password))
                 {
                     var user = WexflowServer.WexflowEngine.GetUser(username);
                     if (user != null && PasswordHasher.VerifyPassword(password, user.Password))
                     {
+                        AuthRateLimiter.ResetLoginAttempts(username, clientIp);
+
                         var token = JwtHelper.GenerateToken(username, _jwtExpireAtMinutes, stayConnected);
 
                         var expireMinutes = int.TryParse(ConfigurationManager.AppSettings["JwtExpireAtMinutes"], out var res) ? res : 1440;
@@ -242,6 +252,7 @@ namespace Wexflow.Server
                     }
                 }
 
+                AuthRateLimiter.RecordFailedLogin(username, clientIp);
                 return Nancy.HttpStatusCode.Unauthorized;
 
             });
@@ -3686,72 +3697,147 @@ namespace Wexflow.Server
         }
 
         /// <summary>
-        /// Resets a password.
+        /// Initiates a two-step password reset by emailing a single-use confirmation link.
         /// </summary>
         private void ResetPassword()
         {
             Post(GetPattern("reset-password"), args =>
             {
-                dynamic username = Request.Query["u"].ToString();
+                var username = (string)Request.Query["u"];
+                var clientIp = AuthRateLimiter.GetClientIp(Request);
 
-                Core.Db.User user = WexflowServer.WexflowEngine.GetUser(username);
+                if (string.IsNullOrWhiteSpace(username))
+                {
+                    return Response.AsJson(false);
+                }
+
+                if (!AuthRateLimiter.TryConsumeResetQuota(username, clientIp, out var retryAfterSeconds))
+                {
+                    return Response.AsJson(false, (Nancy.HttpStatusCode)429)
+                        .WithHeader("Retry-After", retryAfterSeconds.ToString(CultureInfo.InvariantCulture));
+                }
+
+                var user = WexflowServer.WexflowEngine.GetUser(username);
 
                 if (user != null && !string.IsNullOrEmpty(user.Email))
                 {
                     try
                     {
-                        var newPassword = $"wexflow{GenerateRandomNumber()}";
-                        var newPasswordHash = Db.HashPassword(newPassword);
+                        var token = AuthRateLimiter.IssuePasswordResetToken(user.Username);
+                        var resetLink = BuildPasswordResetLink(Request, token);
+                        var lifetimeMinutes = int.TryParse(ConfigurationManager.AppSettings["ResetTokenLifetimeMinutes"], out var mins) && mins > 0
+                            ? mins
+                            : 30;
 
-                        // Send email
-                        var subject = $"Wexflow - Password reset of user {username}";
-                        var body = $"Your new password is: {newPassword}";
+                        var subject = $"Wexflow - Password reset for user {user.Username}";
+                        var body = $"A password reset was requested for your Wexflow account ({user.Username}).\n\n" +
+                                   $"Open the following link within {lifetimeMinutes} minutes to set a new password:\n{resetLink}\n\n" +
+                                   "If you did not request this reset, you can safely ignore this email. Your password has not been changed.";
 
-                        var host = WexflowServer.Config["Smtp.Host"];
-                        var port = int.Parse(WexflowServer.Config["Smtp.Port"]);
-                        var enableSsl = bool.Parse(WexflowServer.Config["Smtp.EnableSsl"]);
-                        var smtpUser = WexflowServer.Config["Smtp.User"];
-                        var smtpPassword = WexflowServer.Config["Smtp.Password"];
-                        var from = WexflowServer.Config["Smtp.From"];
+                        var host = ConfigurationManager.AppSettings["Smtp.Host"];
+                        var port = int.Parse(ConfigurationManager.AppSettings["Smtp.Port"] ?? throw new InvalidOperationException("Smtp.Port setting not found"));
+                        var enableSsl = bool.Parse(ConfigurationManager.AppSettings["Smtp.EnableSsl"] ?? throw new InvalidOperationException("Smtp.EnableSsl setting not found"));
+                        var smtpUser = ConfigurationManager.AppSettings["Smtp.User"];
+                        var smtpPassword = ConfigurationManager.AppSettings["Smtp.Password"];
+                        var from = ConfigurationManager.AppSettings["Smtp.From"];
 
                         Send(host, port, enableSsl, smtpUser, smtpPassword, user.Email, from, subject, body);
-
-                        // Update password
-                        WexflowServer.WexflowEngine.UpdatePassword(username, newPasswordHash);
-
-                        var resTrueStr = JsonConvert.SerializeObject(true);
-                        var resTrueBytes = Encoding.UTF8.GetBytes(resTrueStr);
-
-                        return new Response
-                        {
-                            ContentType = "application/json",
-                            Contents = s => s.Write(resTrueBytes, 0, resTrueBytes.Length)
-                        };
                     }
                     catch (Exception e)
                     {
-                        Console.WriteLine(e);
-
-                        var resFalseStr = JsonConvert.SerializeObject(false);
-                        var resFalseBytes = Encoding.UTF8.GetBytes(resFalseStr);
-
-                        return new Response
-                        {
-                            ContentType = "application/json",
-                            Contents = s => s.Write(resFalseBytes, 0, resFalseBytes.Length)
-                        };
+                        Logger.ErrorFormat("Error while sending password reset email for user {0}", e, username);
+                        return Response.AsJson(false);
                     }
                 }
 
-                var resStr = JsonConvert.SerializeObject(false);
-                var resBytes = Encoding.UTF8.GetBytes(resStr);
-
-                return new Response
-                {
-                    ContentType = "application/json",
-                    Contents = s => s.Write(resBytes, 0, resBytes.Length)
-                };
+                // Always return true when no SMTP error occurred to prevent username/email enumeration
+                return Response.AsJson(true);
             });
+        }
+
+        /// <summary>
+        /// Completes a password reset using a single-use token and sets a new password.
+        /// </summary>
+        private void ConfirmPasswordReset()
+        {
+            Post(GetPattern("confirm-password-reset"), args =>
+            {
+                try
+                {
+                    var clientIp = AuthRateLimiter.GetClientIp(Request);
+                    if (!AuthRateLimiter.TryConsumeConfirmQuota(clientIp, out var retryAfterSeconds))
+                    {
+                        return Response.AsJson(false, (Nancy.HttpStatusCode)429)
+                            .WithHeader("Retry-After", retryAfterSeconds.ToString(CultureInfo.InvariantCulture));
+                    }
+
+                    string json;
+                    using (var reader = new StreamReader(Request.Body, Encoding.UTF8))
+                    {
+                        json = reader.ReadToEnd();
+                    }
+
+                    var o = JObject.Parse(json);
+                    var token = o.Value<string>("token");
+                    var newPassword = o.Value<string>("newPassword");
+
+                    if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 12)
+                    {
+                        return Response.AsJson(false, Nancy.HttpStatusCode.BadRequest);
+                    }
+
+                    if (!AuthRateLimiter.TryConsumePasswordResetToken(token, out var username))
+                    {
+                        return Response.AsJson(false, Nancy.HttpStatusCode.BadRequest);
+                    }
+
+                    var user = WexflowServer.WexflowEngine.GetUser(username);
+                    if (user == null)
+                    {
+                        return Response.AsJson(false, Nancy.HttpStatusCode.BadRequest);
+                    }
+
+                    var newPasswordHash = Db.HashPassword(newPassword);
+                    WexflowServer.WexflowEngine.UpdatePassword(username, newPasswordHash);
+                    AuthRateLimiter.ResetLoginAttempts(username, clientIp);
+
+                    return Response.AsJson(true);
+                }
+                catch (Exception e)
+                {
+                    Logger.Error("Error while confirming password reset.", e);
+                    return Response.AsJson(false);
+                }
+            });
+        }
+
+        private static string BuildPasswordResetLink(Request request, string token)
+        {
+            var encodedToken = Uri.EscapeDataString(token);
+
+            var configuredAdminUrl = ConfigurationManager.AppSettings["AdminUrl"];
+            if (!string.IsNullOrWhiteSpace(configuredAdminUrl))
+            {
+                return $"{configuredAdminUrl.TrimEnd('/')}/forgot-password.html?token={encodedToken}";
+            }
+
+            var referer = request.Headers.Referrer;
+            if (!string.IsNullOrWhiteSpace(referer) &&
+                Uri.TryCreate(referer, UriKind.Absolute, out var refererUri) &&
+                refererUri.AbsolutePath.EndsWith("forgot-password.html", StringComparison.OrdinalIgnoreCase))
+            {
+                var basePageUrl = refererUri.GetLeftPart(UriPartial.Path);
+                return $"{basePageUrl}?token={encodedToken}";
+            }
+
+            var origin = request.Headers["Origin"]?.FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(origin) &&
+                Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
+            {
+                return $"{originUri.GetLeftPart(UriPartial.Authority)}/forgot-password.html?token={encodedToken}";
+            }
+
+            return $"{request.Url.SiteBase}/forgot-password.html?token={encodedToken}";
         }
 
         /// <summary>

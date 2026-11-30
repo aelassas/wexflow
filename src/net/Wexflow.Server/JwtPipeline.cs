@@ -18,7 +18,9 @@ namespace Wexflow.Server
                 Regex.IsMatch(path, "^/admin", RegexOptions.IgnoreCase) ||
                 string.Equals(path, $"{root}/hello", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(path, $"{root}/login", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(path, $"{root}/logout", StringComparison.OrdinalIgnoreCase)
+                string.Equals(path, $"{root}/logout", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(path, $"{root}/reset-password", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(path, $"{root}/confirm-password-reset", StringComparison.OrdinalIgnoreCase)
                )
             {
                 return null; // Skip JWT auth

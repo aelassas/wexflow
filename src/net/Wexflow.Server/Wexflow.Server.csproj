@@ -116,6 +116,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="AppConfiguration.cs" />
+    <Compile Include="AuthRateLimiter.cs" />
     <Compile Include="Bootstrapper.cs" />
     <Compile Include="ClaimsPrincipalUser.cs" />
     <Compile Include="Contracts\Approver.cs" />
@@ -140,6 +141,7 @@
     <Compile Include="Contracts\Workflow\WorkflowInfo.cs" />
     <Compile Include="IAppConfiguration.cs" />
     <Compile Include="Contracts\Notification.cs" />
+    <Compile Include="AuthRateLimiter.cs" />
     <Compile Include="JwtHelper.cs" />
     <Compile Include="JwtPipeline.cs" />
     <Compile Include="Logging.cs" />
