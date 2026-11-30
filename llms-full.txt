@@ -1,7 +1,7 @@
 # Wexflow - Full Documentation Context
 
 > Auto-generated full documentation context compiled from the Wexflow Wiki.
-> Generated on: 2026-11-30T14:09:38Z
+> Generated on: 2026-11-30T14:10:48Z
 
 ---
 
@@ -159,8 +159,6 @@ You can change the password from the backend.
 # Document: Authentication Rate Limiting
 
 > Source: https://github.com/aelassas/wexflow/wiki/Authentication-Rate-Limiting
-
-# Authentication Rate Limiting
 
 Wexflow includes a built-in, in-memory rate limiter (`AuthRateLimiter`) to protect authentication and password recovery endpoints against brute-force attacks, credential stuffing, and email flooding.
 
