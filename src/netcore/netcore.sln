@@ -260,6 +260,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Wexflow.Tasks.YouTubeSearch
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Wexflow.Tasks.Zip", "Wexflow.Tasks.Zip\Wexflow.Tasks.Zip.csproj", "{A750F5C3-DDC0-9349-A327-56A2F769D80D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Wexflow.Tasks.PdfToText", "Wexflow.Tasks.PdfToText\Wexflow.Tasks.PdfToText.csproj", "{F195A2E4-A1AC-4F43-B418-AAFA8570B61B}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Wexflow.Tasks.TextToPdf", "Wexflow.Tasks.TextToPdf\Wexflow.Tasks.TextToPdf.csproj", "{FD6A4073-4113-4BEB-A631-D582062C9CF4}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -782,6 +786,14 @@ Global
 		{A750F5C3-DDC0-9349-A327-56A2F769D80D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{A750F5C3-DDC0-9349-A327-56A2F769D80D}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{A750F5C3-DDC0-9349-A327-56A2F769D80D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F195A2E4-A1AC-4F43-B418-AAFA8570B61B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F195A2E4-A1AC-4F43-B418-AAFA8570B61B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F195A2E4-A1AC-4F43-B418-AAFA8570B61B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F195A2E4-A1AC-4F43-B418-AAFA8570B61B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{FD6A4073-4113-4BEB-A631-D582062C9CF4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FD6A4073-4113-4BEB-A631-D582062C9CF4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FD6A4073-4113-4BEB-A631-D582062C9CF4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FD6A4073-4113-4BEB-A631-D582062C9CF4}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

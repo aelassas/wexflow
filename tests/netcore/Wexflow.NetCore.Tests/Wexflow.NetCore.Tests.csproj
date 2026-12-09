@@ -68,6 +68,7 @@
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.Mkdir\Wexflow.Tasks.Mkdir.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.Movedir\Wexflow.Tasks.Movedir.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.Now\Wexflow.Tasks.Now.csproj" />
+    <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.PdfToText\Wexflow.Tasks.PdfToText.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.Ping\Wexflow.Tasks.Ping.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.ProcessInfo\Wexflow.Tasks.ProcessInfo.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.ProcessLauncher\Wexflow.Tasks.ProcessLauncher.csproj" />
@@ -89,6 +90,7 @@
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.Template\Wexflow.Tasks.Template.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.TextsDecryptor\Wexflow.Tasks.TextsDecryptor.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.TextsEncryptor\Wexflow.Tasks.TextsEncryptor.csproj" />
+    <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.TextToPdf\Wexflow.Tasks.TextToPdf.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.Tgz\Wexflow.Tasks.Tgz.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.Torrent\Wexflow.Tasks.Torrent.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.Touch\Wexflow.Tasks.Touch.csproj" />
