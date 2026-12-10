@@ -1,6 +1,6 @@
 ::@echo off
 
-set version=10.6
+set version=10.7
 set dst=wexflow-%version%-windows-netcore
 set dstDir=.\%dst%
 set admin=Admin
