@@ -1,10 +1,10 @@
-﻿using iTextSharp.text.pdf;
-using iTextSharp.text.pdf.parser;
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Threading;
 using System.Xml.Linq;
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 using Wexflow.Core;
 using Path = System.IO.Path;
 
@@ -19,7 +19,7 @@ namespace Wexflow.Tasks.PdfToText
 
         public override TaskStatus Run()
         {
-            Info("Extract TEXT from PDF files ...");
+            Info("Extracting text from PDF files...");
 
             var success = true;
             var atLeastOneSucceed = false;
@@ -35,24 +35,19 @@ namespace Wexflow.Tasks.PdfToText
                         var textPath = Path.Combine(Workflow.WorkflowTempFolder,
                             $"{Path.GetFileNameWithoutExtension(pdfFile.FileName)}_{DateTime.Now:yyyy-MM-dd-HH-mm-ss-fff}.txt");
 
-                        //Document doc = new Document();
-                        using (var doc = new StreamWriter(textPath))
+                        using (var writer = new StreamWriter(textPath, false, Encoding.UTF8))
+                        using (var document = PdfDocument.Open(pdfFile.Path))
                         {
-                            var pdfReader = new PdfReader(pdfFile.Path);
-
-                            // Add the text file contents
-                            for (var page = 1; page <= pdfReader.NumberOfPages; page++)
+                            foreach (var page in document.GetPages())
                             {
-                                ITextExtractionStrategy strategy = new SimpleTextExtractionStrategy();
-                                var currentText = PdfTextExtractor.GetTextFromPage(pdfReader, page, strategy);
-
-                                currentText = Encoding.UTF8.GetString(Encoding.Convert(Encoding.Default, Encoding.UTF8, Encoding.Default.GetBytes(currentText)));
-                                doc.Write(currentText);
+                                var currentText = ContentOrderTextExtractor.GetText(page);
+                                writer.WriteLine(currentText);
                             }
-                            pdfReader.Close();
-                            Files.Add(new FileInf(textPath, Id));
-                            InfoFormat("Textfile {0} generated from the file {1}", textPath, pdfFile.Path);
                         }
+
+                        Files.Add(new FileInf(textPath, Id));
+                        InfoFormat("Text file {0} generated from the file {1}", textPath, pdfFile.Path);
+
                         if (!atLeastOneSucceed)
                         {
                             atLeastOneSucceed = true;
@@ -64,7 +59,7 @@ namespace Wexflow.Tasks.PdfToText
                     }
                     catch (Exception e)
                     {
-                        ErrorFormat("An error occured while converting the file {0}", e, pdfFile.Path);
+                        ErrorFormat("An error occurred while converting the file {0}", e, pdfFile.Path);
                         success = false;
                     }
                 }

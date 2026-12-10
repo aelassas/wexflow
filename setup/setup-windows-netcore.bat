@@ -167,6 +167,11 @@ copy "..\src\netcore\Wexflow.Tasks.Torrent\Torrent.xml" %dstDir%\Documentation\
 copy "..\src\netcore\Wexflow.Tasks.ImagesResizer\ImagesResizer.xml" %dstDir%\Documentation\
 copy "..\src\netcore\Wexflow.Tasks.ImagesCropper\ImagesCropper.xml" %dstDir%\Documentation\
 copy "..\src\netcore\Wexflow.Tasks.CsvToSql\CsvToSql.xml" %dstDir%\Documentation\
+
+copy "..\src\netcore\Wexflow.Tasks.HtmlToPdf\HtmlToPdf.xml" %dstDir%\Documentation\
+copy "..\src\netcore\Wexflow.Tasks.PdfToText\PdfToText.xml" %dstDir%\Documentation\
+copy "..\src\netcore\Wexflow.Tasks.TextToPdf\TextToPdf.xml" %dstDir%\Documentation\
+
 copy "..\src\netcore\Wexflow.Tasks.ImagesConcat\ImagesConcat.xml" %dstDir%\Documentation\
 copy "..\src\netcore\Wexflow.Tasks.ImagesOverlay\ImagesOverlay.xml" %dstDir%\Documentation\
 copy "..\src\netcore\Wexflow.Tasks.FilesEncryptor\FilesEncryptor.xml" %dstDir%\Documentation\

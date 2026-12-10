@@ -1,6 +1,4 @@
-﻿using iTextSharp.text;
-using iTextSharp.text.pdf;
-using System;
+﻿using System;
 using System.IO;
 using System.Threading;
 using System.Xml.Linq;
@@ -32,14 +30,10 @@ namespace Wexflow.Tasks.TextToPdf
                     {
                         var pdfPath = Path.Combine(Workflow.WorkflowTempFolder,
                             $"{Path.GetFileNameWithoutExtension(file.FileName)}_{DateTime.Now:yyyy-MM-dd-HH-mm-ss-fff}.pdf");
-                        var doc = new Document();
-                        _ = PdfWriter.GetInstance(doc, new FileStream(pdfPath, FileMode.Create));
-                        doc.Open();
-                        // Add the text file contents
+
                         var content = File.ReadAllText(file.Path);
-                        _ = doc.Add(new Paragraph(content));
-                        // Close the document
-                        doc.Close();
+                        PdfGenerator.WriteTextPdf(content, pdfPath);
+
                         Files.Add(new FileInf(pdfPath, Id));
                         InfoFormat("PDF {0} generated from the file {1}", pdfPath, file.Path);
 

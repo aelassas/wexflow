@@ -89,8 +89,8 @@
     <Content Include="PdfToText.xml" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="iTextSharp">
-      <Version>5.5.13.6</Version>
+    <PackageReference Include="PdfPig">
+      <Version>0.1.16</Version>
     </PackageReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

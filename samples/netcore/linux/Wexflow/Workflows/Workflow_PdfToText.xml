@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Workflow xmlns="urn:wexflow-schema" id="176" name="Workflow_PdfToText" description="Workflow_PdfToText">
+  <Settings>
+    <Setting name="launchType" value="trigger" />
+    <Setting name="enabled" value="true" />
+  </Settings>
+  <Tasks>
+    <Task id="1" name="FilesLoader" description="Loading PDF files" enabled="true">
+      <Setting name="file" value="/opt/wexflow/WexflowTesting/PdfToText/lorem-ipsum.pdf" />
+    </Task>
+    <Task id="2" name="PdfToText" description="Converting PDF files to text" enabled="true">
+      <Setting name="selectFiles" value="1" />
+    </Task>
+    <Task id="3" name="FilesMover" description="Moving text files to PdfToText folder" enabled="true">
+      <Setting name="selectFiles" value="2" />
+      <Setting name="destFolder" value="/opt/wexflow/WexflowTesting/PdfToText" />
+      <Setting name="overwrite" value="true" />
+    </Task>
+  </Tasks>
+</Workflow>
