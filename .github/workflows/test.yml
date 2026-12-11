@@ -120,38 +120,39 @@ jobs:
             exit 1
           }
 
-      # 6. Setup FFmpeg for ProcessLauncher tests (resolve real binary, not Chocolatey shim)
+      # 6. Cache FFmpeg binary
+      - name: Cache FFmpeg
+        id: cache-ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: C:\Program Files\ffmpeg\bin
+          key: ffmpeg-builds-win64-v1
+
+      # 7. Setup FFmpeg for ProcessLauncher tests
       - name: Setup FFmpeg
+        if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
         run: |
           $targetDir = "C:\Program Files\ffmpeg\bin"
           New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
 
-          $ffmpegExe = Get-ChildItem -Path "C:\ProgramData\chocolatey\lib\ffmpeg" -Filter "ffmpeg.exe" -Recurse -ErrorAction SilentlyContinue |
+          $zipPath = Join-Path $env:RUNNER_TEMP "ffmpeg.zip"
+          $extractDir = Join-Path $env:RUNNER_TEMP "ffmpeg_extract"
+
+          Invoke-WebRequest -Uri "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $zipPath -UseBasicParsing
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+
+          $ffmpegExe = Get-ChildItem -Path $extractDir -Filter "ffmpeg.exe" -Recurse |
             Select-Object -First 1 -ExpandProperty FullName
 
-          if (-not $ffmpegExe) {
-            if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-              choco install ffmpeg -y --no-progress
-            }
-            $ffmpegExe = Get-ChildItem -Path "C:\ProgramData\chocolatey\lib\ffmpeg" -Filter "ffmpeg.exe" -Recurse -ErrorAction SilentlyContinue |
-              Select-Object -First 1 -ExpandProperty FullName
-          }
-
-          if (-not $ffmpegExe) {
-            $ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
-            if ($ffmpegCmd -and $ffmpegCmd.Source -notlike "*\chocolatey\bin\*") {
-              $ffmpegExe = $ffmpegCmd.Source
-            }
-          }
-
           if (-not $ffmpegExe -or -not (Test-Path $ffmpegExe)) {
-            Write-Error "Real ffmpeg.exe binary not found."
+            Write-Error "ffmpeg.exe binary not found."
             exit 1
           }
 
           Copy-Item -Path $ffmpegExe -Destination (Join-Path $targetDir "ffmpeg.exe") -Force
+          Remove-Item -Path $zipPath, $extractDir -Recurse -Force -ErrorAction SilentlyContinue
 
-      # 7. Restore NuGet packages and build the solution
+      # 8. Restore NuGet packages and build the solution
       - name: Restore and build solution
         id: build
         run: |
@@ -159,7 +160,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           msbuild ${{ env.SOLUTION_FILE }} -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64 -p:AllowUnsafeBlocks=true
 
-      # 8. Copy built .NET Framework 4.8 task assemblies and dependencies to test output
+      # 9. Copy built .NET Framework 4.8 task assemblies and dependencies to test output
       - name: Copy .NET Framework 4.8 task assemblies
         run: |
           $testBin = "tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}"
@@ -175,13 +176,13 @@ jobs:
               }
             }
 
-      # 9. Run .NET Framework 4.8 tests
+      # 10. Run .NET Framework 4.8 tests
       - name: Run .NET Framework 4.8 tests
         timeout-minutes: ${{ fromJSON(env.TEST_STEP_TIMEOUT_MINUTES) }}
         run: |
           dotnet test "tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\Wexflow.Tests.dll" --logger "console;verbosity=normal"
 
-      # 10. Run .NET 10 tests (runs even if .NET Framework 4.8 tests fail)
+      # 11. Run .NET 10 tests (runs even if .NET Framework 4.8 tests fail)
       - name: Run .NET 10 tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: ${{ fromJSON(env.TEST_STEP_TIMEOUT_MINUTES) }}
@@ -189,7 +190,7 @@ jobs:
           Remove-Item -Path "C:\WexflowTesting\FTP\*" -Recurse -Force -ErrorAction SilentlyContinue
           dotnet test "tests\netcore\Wexflow.NetCore.Tests\Wexflow.NetCore.Tests.csproj" -c ${{ env.BUILD_CONFIGURATION }} -p:Platform=${{ env.BUILD_PLATFORM }} --no-build --logger "console;verbosity=normal"
 
-      # 11. Upload Wexflow test logs
+      # 12. Upload Wexflow test logs
       - name: Upload Wexflow logs
         if: always()
         uses: actions/upload-artifact@v4
