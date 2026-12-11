@@ -11,18 +11,21 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+env:
+  SOLUTION_FILE: Wexflow.sln
+  BUILD_CONFIGURATION: Debug
+  BUILD_PLATFORM: x64
+  JOB_TIMEOUT_MINUTES: 45
+  TEST_STEP_TIMEOUT_MINUTES: 20
+
 jobs:
   test:
     runs-on: windows-latest
+    timeout-minutes: ${{ fromJSON(env.JOB_TIMEOUT_MINUTES) }}
 
     defaults:
       run:
         shell: pwsh
-
-    env:
-      SOLUTION_FILE: Wexflow.sln
-      BUILD_CONFIGURATION: Debug
-      BUILD_PLATFORM: x64
 
     steps:
       # 1. Checkout repository
@@ -85,8 +88,10 @@ jobs:
           "@
 
           $scriptPath = Join-Path $env:RUNNER_TEMP "ftp_server.py"
+          $ftpOut = Join-Path $env:RUNNER_TEMP "ftp_stdout.log"
+          $ftpErr = Join-Path $env:RUNNER_TEMP "ftp_stderr.log"
           Set-Content -Path $scriptPath -Value $ftpScript -Encoding UTF8
-          Start-Process -FilePath "python" -ArgumentList $scriptPath -WindowStyle Hidden
+          Start-Process -FilePath "python" -ArgumentList $scriptPath -RedirectStandardOutput $ftpOut -RedirectStandardError $ftpErr -WindowStyle Hidden
 
           # Wait until port 21 is accepting connections
           $ready = $false
@@ -162,12 +167,14 @@ jobs:
 
       # 9. Run .NET Framework 4.8 tests
       - name: Run .NET Framework 4.8 tests
+        timeout-minutes: ${{ fromJSON(env.TEST_STEP_TIMEOUT_MINUTES) }}
         run: |
           dotnet test "tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\Wexflow.Tests.dll" --logger "console;verbosity=normal"
 
       # 10. Run .NET 10 tests (runs even if .NET Framework 4.8 tests fail)
       - name: Run .NET 10 tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: ${{ fromJSON(env.TEST_STEP_TIMEOUT_MINUTES) }}
         run: |
           dotnet test "tests\netcore\Wexflow.NetCore.Tests\Wexflow.NetCore.Tests.csproj" -c ${{ env.BUILD_CONFIGURATION }} -p:Platform=${{ env.BUILD_PLATFORM }} --no-build --logger "console;verbosity=normal"
 
