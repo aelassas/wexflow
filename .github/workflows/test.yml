@@ -15,13 +15,12 @@ env:
   SOLUTION_FILE: Wexflow.sln
   BUILD_CONFIGURATION: Debug
   BUILD_PLATFORM: x64
-  JOB_TIMEOUT_MINUTES: 45
   TEST_STEP_TIMEOUT_MINUTES: 20
 
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: ${{ fromJSON(env.JOB_TIMEOUT_MINUTES) }}
+    timeout-minutes: 45
 
     defaults:
       run:
