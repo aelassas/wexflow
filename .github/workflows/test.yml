@@ -11,6 +11,10 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   SOLUTION_FILE: Wexflow.sln
   BUILD_CONFIGURATION: Debug
@@ -68,7 +72,11 @@ jobs:
         run: |
           python -m pip install --quiet pyftpdlib
           $ftpRoot = "C:\WexflowTesting\FTP"
-          New-Item -ItemType Directory -Path $ftpRoot -Force | Out-Null
+          if (Test-Path $ftpRoot) {
+            Remove-Item -Path "$ftpRoot\*" -Recurse -Force -ErrorAction SilentlyContinue
+          } else {
+            New-Item -ItemType Directory -Path $ftpRoot -Force | Out-Null
+          }
 
           $ftpScript = @"
           from pyftpdlib.authorizers import DummyAuthorizer
@@ -80,9 +88,12 @@ jobs:
 
           handler = FTPHandler
           handler.authorizer = authorizer
-          handler.passive_ports = range(60000, 60100)
+          handler.passive_ports = range(50000, 60000)
+          handler.timeout = 30
 
           server = FTPServer(('127.0.0.1', 21), handler)
+          server.max_cons = 256
+          server.max_cons_per_ip = 0
           server.serve_forever()
           "@
 
@@ -175,6 +186,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: ${{ fromJSON(env.TEST_STEP_TIMEOUT_MINUTES) }}
         run: |
+          Remove-Item -Path "C:\WexflowTesting\FTP\*" -Recurse -Force -ErrorAction SilentlyContinue
           dotnet test "tests\netcore\Wexflow.NetCore.Tests\Wexflow.NetCore.Tests.csproj" -c ${{ env.BUILD_CONFIGURATION }} -p:Platform=${{ env.BUILD_PLATFORM }} --no-build --logger "console;verbosity=normal"
 
       # 11. Upload Wexflow test logs
@@ -187,4 +199,5 @@ jobs:
             tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\Wexflow.log*
             tests\netcore\Wexflow.NetCore.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\net10.0\Wexflow.log*
             tests\netcore\Wexflow.NetCore.Tests\bin\${{ env.BUILD_CONFIGURATION }}\net10.0\Wexflow.log*
+            ${{ runner.temp }}\ftp_stderr.log
           if-no-files-found: ignore
