@@ -1,0 +1,123 @@
+# ==============================================================================
+# Workflow: test.yml
+# Description: Builds and runs Wexflow integration and unit tests (.NET Framework
+#              4.8 and .NET 10.0) on Windows with a local FTP test server.
+# ==============================================================================
+
+name: test
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+
+    defaults:
+      run:
+        shell: pwsh
+
+    env:
+      SOLUTION_FILE: Wexflow.sln
+      BUILD_CONFIGURATION: Debug
+      BUILD_PLATFORM: x64
+
+    steps:
+      # 1. Checkout repository
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # 2. Setup MSBuild for .NET Framework 4.8 projects
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      # 3. Setup .NET 10 SDK
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v3
+        with:
+          dotnet-version: '10.x'
+
+      # 4. Copy required test fixtures and configuration files
+      - name: Copy required files and folders
+        run: |
+          New-Item -ItemType Directory -Path "C:\WexflowTesting" -Force | Out-Null
+          New-Item -ItemType Directory -Path "C:\Wexflow" -Force | Out-Null
+          New-Item -ItemType Directory -Path "C:\Wexflow-netcore" -Force | Out-Null
+
+          # WexflowTesting fixtures
+          Copy-Item -Path ".\samples\WexflowTesting\*" -Destination "C:\WexflowTesting\" -Recurse -Force
+
+          # .NET Framework 4.8 configuration files
+          Copy-Item -Path ".\samples\net\Wexflow\*" -Destination "C:\Wexflow\" -Recurse -Force
+          Copy-Item -Path ".\src\net\Wexflow.Core\Wexflow.xml" -Destination "C:\Wexflow\" -Force
+          Copy-Item -Path ".\src\net\Wexflow.Core\Workflow.xsd" -Destination "C:\Wexflow\" -Force
+          Copy-Item -Path ".\src\net\Wexflow.Core\GlobalVariables.xml" -Destination "C:\Wexflow\" -Force
+
+          # .NET Core / .NET 10 configuration files
+          Copy-Item -Path ".\samples\netcore\windows\Wexflow\*" -Destination "C:\Wexflow-netcore\" -Recurse -Force
+          Copy-Item -Path ".\src\netcore\Wexflow.Core\Wexflow.xml" -Destination "C:\Wexflow-netcore\" -Force
+          Copy-Item -Path ".\src\netcore\Wexflow.Core\Workflow.xsd" -Destination "C:\Wexflow-netcore\" -Force
+          Copy-Item -Path ".\src\netcore\Wexflow.Core\GlobalVariables.xml" -Destination "C:\Wexflow-netcore\" -Force
+
+      # 5. Start a local plain FTP server on 127.0.0.1:21 (user / password)
+      - name: Start local FTP server
+        run: |
+          python -m pip install --quiet pyftpdlib
+          $ftpRoot = "C:\WexflowTesting\FTP"
+          New-Item -ItemType Directory -Path $ftpRoot -Force | Out-Null
+
+          $ftpScript = @"
+          from pyftpdlib.authorizers import DummyAuthorizer
+          from pyftpdlib.handlers import FTPHandler
+          from pyftpdlib.servers import FTPServer
+
+          authorizer = DummyAuthorizer()
+          authorizer.add_user('user', 'password', r'$ftpRoot', perm='elradfmwMT')
+
+          handler = FTPHandler
+          handler.authorizer = authorizer
+          handler.passive_ports = range(60000, 60100)
+
+          server = FTPServer(('127.0.0.1', 21), handler)
+          server.serve_forever()
+          "@
+
+          $scriptPath = Join-Path $env:RUNNER_TEMP "ftp_server.py"
+          Set-Content -Path $scriptPath -Value $ftpScript -Encoding UTF8
+          Start-Process -FilePath "python" -ArgumentList $scriptPath -WindowStyle Hidden
+
+          # Wait until port 21 is accepting connections
+          $ready = $false
+          $retries = 15
+          while ($retries -gt 0) {
+            if (Test-NetConnection -ComputerName 127.0.0.1 -Port 21 -InformationLevel Quiet) {
+              $ready = $true
+              break
+            }
+            Start-Sleep -Seconds 1
+            $retries--
+          }
+
+          if (-not $ready) {
+            Write-Error "FTP server failed to start on 127.0.0.1:21."
+            exit 1
+          }
+
+      # 6. Restore NuGet packages and build the solution (needed for .NET Framework 4.8 test project)
+      - name: Restore and build solution
+        run: |
+          msbuild ${{ env.SOLUTION_FILE }} -t:Restore -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          msbuild ${{ env.SOLUTION_FILE }} -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64
+
+      # 7. Run .NET Framework 4.8 tests
+      - name: Run .NET Framework 4.8 tests
+        run: |
+          dotnet test "tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\Wexflow.Tests.dll" --logger "console;verbosity=normal"
+
+      # 8. Run .NET 10 tests
+      - name: Run .NET 10 tests
+        run: |
+          dotnet test "tests\netcore\Wexflow.NetCore.Tests\Wexflow.NetCore.Tests.csproj" -c ${{ env.BUILD_CONFIGURATION }} -p:Platform=${{ env.BUILD_PLATFORM }} --no-build --logger "console;verbosity=normal"

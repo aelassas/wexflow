@@ -1,6 +1,7 @@
 ﻿using OpenQA.Selenium.Chrome;
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Xml.Linq;
 using Wexflow.Core;
@@ -24,26 +25,34 @@ namespace Wexflow.Tasks.WebToHtml
             var success = true;
             var atLeastOneSuccess = false;
 
+            var options = new ChromeOptions();
+            options.AddArgument("--headless=new");
+            options.AddArgument("--no-sandbox");
+            options.AddArgument("--disable-dev-shm-usage");
+            options.AddArgument("--disable-gpu");
+
             foreach (var url in Urls)
             {
                 try
                 {
-                    var driver = new ChromeDriver();
-                    driver.Navigate().GoToUrl(url);
-
-                    var destFile = Path.Combine(Workflow.WorkflowTempFolder,
-                        $"WebToHtml_{DateTime.Now:yyyy-MM-dd-HH-mm-ss-fff}.html");
-
-                    var source = driver.PageSource;
-                    File.WriteAllText(destFile, source);
-
-                    if (!atLeastOneSuccess)
+                    using (var driver = CreateChromeDriver(options))
                     {
-                        atLeastOneSuccess = true;
-                    }
+                        driver.Navigate().GoToUrl(url);
 
-                    InfoFormat("HTML source of {0} retrieved with success -> {1}", url, destFile);
-                    Files.Add(new FileInf(destFile, Id));
+                        var destFile = Path.Combine(Workflow.WorkflowTempFolder,
+                            $"WebToHtml_{DateTime.Now:yyyy-MM-dd-HH-mm-ss-fff}.html");
+
+                        var source = driver.PageSource;
+                        File.WriteAllText(destFile, source);
+
+                        if (!atLeastOneSuccess)
+                        {
+                            atLeastOneSuccess = true;
+                        }
+
+                        InfoFormat("HTML source of {0} retrieved with success -> {1}", url, destFile);
+                        Files.Add(new FileInf(destFile, Id));
+                    }
                 }
                 catch (ThreadAbortException)
                 {
@@ -67,6 +76,57 @@ namespace Wexflow.Tasks.WebToHtml
 
             Info("Task finished.");
             return new TaskStatus(status);
+        }
+
+        private static ChromeDriver CreateChromeDriver(ChromeOptions options)
+        {
+            var driverDir = FindChromeDriverDirectory();
+            if (!string.IsNullOrEmpty(driverDir))
+            {
+                var service = ChromeDriverService.CreateDefaultService(driverDir);
+                service.HideCommandPromptWindow = true;
+                return new ChromeDriver(service, options);
+            }
+
+            return new ChromeDriver(options);
+        }
+
+        private static string FindChromeDriverDirectory()
+        {
+            var driverExe = Environment.OSVersion.Platform == PlatformID.Win32NT ? "chromedriver.exe" : "chromedriver";
+
+            var envDir = Environment.GetEnvironmentVariable("CHROMEWEBDRIVER");
+            if (!string.IsNullOrEmpty(envDir) && File.Exists(Path.Combine(envDir, driverExe)))
+            {
+                return envDir;
+            }
+
+            var assemblyDir = Path.GetDirectoryName(typeof(WebToHtml).Assembly.Location);
+            if (!string.IsNullOrEmpty(assemblyDir) && File.Exists(Path.Combine(assemblyDir, driverExe)))
+            {
+                return assemblyDir;
+            }
+
+            if (File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, driverExe)))
+            {
+                return AppDomain.CurrentDomain.BaseDirectory;
+            }
+
+            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var cacheRoot = Path.Combine(userProfile, ".cache", "selenium", "chromedriver");
+            if (Directory.Exists(cacheRoot))
+            {
+                var cachedDriver = Directory.GetFiles(cacheRoot, driverExe, SearchOption.AllDirectories)
+                    .OrderByDescending(File.GetLastWriteTimeUtc)
+                    .FirstOrDefault();
+
+                if (!string.IsNullOrEmpty(cachedDriver))
+                {
+                    return Path.GetDirectoryName(cachedDriver);
+                }
+            }
+
+            return null;
         }
     }
 }
