@@ -105,33 +105,80 @@ jobs:
             exit 1
           }
 
-      # 6. Setup FFmpeg for ProcessLauncher tests
+      # 6. Setup FFmpeg for ProcessLauncher tests (resolve real binary, not Chocolatey shim)
       - name: Setup FFmpeg
         run: |
-          $ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
-          if (-not $ffmpegCmd) {
-            choco install ffmpeg -y --no-progress
-            $ffmpegCmd = Get-Command ffmpeg -ErrorAction Stop
-          }
-
           $targetDir = "C:\Program Files\ffmpeg\bin"
           New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
-          Copy-Item -Path $ffmpegCmd.Source -Destination (Join-Path $targetDir "ffmpeg.exe") -Force          
 
-      # 7. Restore NuGet packages and build the solution (needed for .NET Framework 4.8 test project)
+          $ffmpegExe = Get-ChildItem -Path "C:\ProgramData\chocolatey\lib\ffmpeg" -Filter "ffmpeg.exe" -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName
+
+          if (-not $ffmpegExe) {
+            if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+              choco install ffmpeg -y --no-progress
+            }
+            $ffmpegExe = Get-ChildItem -Path "C:\ProgramData\chocolatey\lib\ffmpeg" -Filter "ffmpeg.exe" -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+
+          if (-not $ffmpegExe) {
+            $ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+            if ($ffmpegCmd -and $ffmpegCmd.Source -notlike "*\chocolatey\bin\*") {
+              $ffmpegExe = $ffmpegCmd.Source
+            }
+          }
+
+          if (-not $ffmpegExe -or -not (Test-Path $ffmpegExe)) {
+            Write-Error "Real ffmpeg.exe binary not found."
+            exit 1
+          }
+
+          Copy-Item -Path $ffmpegExe -Destination (Join-Path $targetDir "ffmpeg.exe") -Force
+
+      # 7. Restore NuGet packages and build the solution
       - name: Restore and build solution
+        id: build
         run: |
           msbuild ${{ env.SOLUTION_FILE }} -t:Restore -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           msbuild ${{ env.SOLUTION_FILE }} -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64 -p:AllowUnsafeBlocks=true
 
-      # 8. Run .NET Framework 4.8 tests
+      # 8. Copy built .NET Framework 4.8 task assemblies and dependencies to test output
+      - name: Copy .NET Framework 4.8 task assemblies
+        run: |
+          $testBin = "tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}"
+          Get-ChildItem -Path "src\net" -Recurse -Include "*.dll", "*.exe" |
+            Where-Object {
+              $_.FullName -match "\\bin\\(${{ env.BUILD_PLATFORM }}\\${{ env.BUILD_CONFIGURATION }}|${{ env.BUILD_CONFIGURATION }})\\" -and
+              $_.DirectoryName -notlike "*\ref"
+            } |
+            ForEach-Object {
+              $dest = Join-Path $testBin $_.Name
+              if (-not (Test-Path $dest)) {
+                Copy-Item -Path $_.FullName -Destination $dest -Force
+              }
+            }
+
+      # 9. Run .NET Framework 4.8 tests
       - name: Run .NET Framework 4.8 tests
         run: |
           dotnet test "tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\Wexflow.Tests.dll" --logger "console;verbosity=normal"
 
-      # 9. Run .NET 10 tests
+      # 10. Run .NET 10 tests (runs even if .NET Framework 4.8 tests fail)
       - name: Run .NET 10 tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           dotnet test "tests\netcore\Wexflow.NetCore.Tests\Wexflow.NetCore.Tests.csproj" -c ${{ env.BUILD_CONFIGURATION }} -p:Platform=${{ env.BUILD_PLATFORM }} --no-build --logger "console;verbosity=normal"
+
+      # 11. Upload Wexflow test logs
+      - name: Upload Wexflow logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wexflow-logs
+          path: |
+            tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\Wexflow.log*
+            tests\netcore\Wexflow.NetCore.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\net10.0\Wexflow.log*
+            tests\netcore\Wexflow.NetCore.Tests\bin\${{ env.BUILD_CONFIGURATION }}\net10.0\Wexflow.log*
+          if-no-files-found: ignore
