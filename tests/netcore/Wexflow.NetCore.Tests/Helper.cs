@@ -61,11 +61,18 @@ namespace Wexflow.NetCore.Tests
 
         public static async System.Threading.Tasks.Task<System.Guid> StartWorkflow(int workflowId)
         {
-            var instanceId = await WexflowEngine.StartWorkflowAsync(USERNAME, workflowId);
+            var instanceId = await WexflowEngine.StartWorkflowAsync(WexflowEngine.SuperAdminUsername, workflowId);
+
+            // Wait until the workflow actually starts (or times out)
+            var sw = Stopwatch.StartNew();
+            var workflow = WexflowEngine.GetWorkflow(workflowId);
+            while (!workflow.IsRunning && !workflow.IsWaitingForApproval && sw.ElapsedMilliseconds < 15000)
+            {
+                await System.Threading.Tasks.Task.Delay(50);
+                workflow = WexflowEngine.GetWorkflow(workflowId);
+            }
 
             // Wait until the workflow finishes
-            await System.Threading.Tasks.Task.Delay(1000);
-            var workflow = WexflowEngine.GetWorkflow(workflowId);
             var isRunning = workflow.IsRunning;
             var isWaitingForApproval = workflow.IsWaitingForApproval;
             while (isRunning && !isWaitingForApproval)
