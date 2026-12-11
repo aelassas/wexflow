@@ -20,7 +20,7 @@
 		<Task id="4" name="Ftp" description="Sending files" enabled="true">
 			<Setting name="command" value="upload" />
 			<Setting name="protocol" value="ftp" /> <!-- ftp|ftps|sftp -->
-			<Setting name="server" value="127.0.1" />
+			<Setting name="server" value="127.0.0.1" />
 			<Setting name="port" value="21" />
 			<Setting name="user" value="user" />
 			<Setting name="password" value="password" />

@@ -67,7 +67,7 @@ jobs:
           Copy-Item -Path ".\src\netcore\Wexflow.Core\Workflow.xsd" -Destination "C:\Wexflow-netcore\" -Force
           Copy-Item -Path ".\src\netcore\Wexflow.Core\GlobalVariables.xml" -Destination "C:\Wexflow-netcore\" -Force
 
-      # 5. Start a local plain FTP server on 127.0.0.1:21 (user / password)
+      # 5. Start a local plain FTP server on 0.0.0.0:21 (user / password)
       - name: Start local FTP server
         run: |
           python -m pip install --quiet pyftpdlib
@@ -78,30 +78,44 @@ jobs:
             New-Item -ItemType Directory -Path $ftpRoot -Force | Out-Null
           }
 
-          $ftpScript = @"
+          $ftpScript = @'
+          import sys
           from pyftpdlib.authorizers import DummyAuthorizer
           from pyftpdlib.handlers import FTPHandler
           from pyftpdlib.servers import FTPServer
 
+          ftp_root, stdout_path, stderr_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          sys.stdout = open(stdout_path, 'w', buffering=1, encoding='utf-8')
+          sys.stderr = open(stderr_path, 'w', buffering=1, encoding='utf-8')
+
           authorizer = DummyAuthorizer()
-          authorizer.add_user('user', 'password', r'$ftpRoot', perm='elradfmwMT')
+          authorizer.add_user('user', 'password', ftp_root, perm='elradfmwMT')
 
           handler = FTPHandler
           handler.authorizer = authorizer
           handler.passive_ports = range(50000, 60000)
           handler.timeout = 30
 
-          server = FTPServer(('127.0.0.1', 21), handler)
+          server = FTPServer(('0.0.0.0', 21), handler)
           server.max_cons = 256
           server.max_cons_per_ip = 0
           server.serve_forever()
-          "@
+          '@
 
           $scriptPath = Join-Path $env:RUNNER_TEMP "ftp_server.py"
           $ftpOut = Join-Path $env:RUNNER_TEMP "ftp_stdout.log"
           $ftpErr = Join-Path $env:RUNNER_TEMP "ftp_stderr.log"
           Set-Content -Path $scriptPath -Value $ftpScript -Encoding UTF8
-          Start-Process -FilePath "python" -ArgumentList $scriptPath -RedirectStandardOutput $ftpOut -RedirectStandardError $ftpErr -WindowStyle Hidden
+
+          $pythonExe = (Get-Command python).Source
+          $cmdLine = "`"$pythonExe`" `"$scriptPath`" `"$ftpRoot`" `"$ftpOut`" `"$ftpErr`""
+          $proc = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+            CommandLine = $cmdLine
+          }
+          if ($proc.ReturnValue -ne 0) {
+            Write-Error "Failed to launch FTP server process (ReturnValue: $($proc.ReturnValue))."
+            exit 1
+          }
 
           # Wait until port 21 is accepting connections
           $ready = $false
@@ -116,7 +130,10 @@ jobs:
           }
 
           if (-not $ready) {
-            Write-Error "FTP server failed to start on 127.0.0.1:21."
+            if (Test-Path $ftpErr) {
+              Get-Content -Path $ftpErr
+            }
+            Write-Error "FTP server failed to start on port 21."
             exit 1
           }
 
