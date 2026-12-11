@@ -105,19 +105,33 @@ jobs:
             exit 1
           }
 
-      # 6. Restore NuGet packages and build the solution (needed for .NET Framework 4.8 test project)
+      # 6. Setup FFmpeg for ProcessLauncher tests
+      - name: Setup FFmpeg
+        run: |
+          $ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+          if (-not $ffmpegCmd) {
+            choco install ffmpeg -y --no-progress
+            $ffmpegCmd = Get-Command ffmpeg -ErrorAction Stop
+          }
+
+          $targetDir = "C:\Program Files\ffmpeg\bin"
+          New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+          Copy-Item -Path $ffmpegCmd.Source -Destination (Join-Path $targetDir "ffmpeg.exe") -Force          
+
+      # 7. Restore NuGet packages and build the solution (needed for .NET Framework 4.8 test project)
       - name: Restore and build solution
         run: |
           msbuild ${{ env.SOLUTION_FILE }} -t:Restore -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           msbuild ${{ env.SOLUTION_FILE }} -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64 -p:AllowUnsafeBlocks=true
 
-      # 7. Run .NET Framework 4.8 tests
+      # 8. Run .NET Framework 4.8 tests
       - name: Run .NET Framework 4.8 tests
         run: |
           dotnet test "tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\Wexflow.Tests.dll" --logger "console;verbosity=normal"
 
-      # 8. Run .NET 10 tests
+      # 9. Run .NET 10 tests
       - name: Run .NET 10 tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           dotnet test "tests\netcore\Wexflow.NetCore.Tests\Wexflow.NetCore.Tests.csproj" -c ${{ env.BUILD_CONFIGURATION }} -p:Platform=${{ env.BUILD_PLATFORM }} --no-build --logger "console;verbosity=normal"
