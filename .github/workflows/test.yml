@@ -110,7 +110,7 @@ jobs:
         run: |
           msbuild ${{ env.SOLUTION_FILE }} -t:Restore -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          msbuild ${{ env.SOLUTION_FILE }} -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64
+          msbuild ${{ env.SOLUTION_FILE }} -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64 -p:AllowUnsafeBlocks=true
 
       # 7. Run .NET Framework 4.8 tests
       - name: Run .NET Framework 4.8 tests
