@@ -1,8 +1,12 @@
-﻿using System;
+﻿using log4net;
+using log4net.Config;
+using log4net.Repository.Hierarchy;
+using System;
 using System.Diagnostics;
 using System.IO;
-using System.Threading;
+using System.Xml;
 using Wexflow.Core;
+using Logger = log4net.Repository.Hierarchy.Logger;
 
 namespace Wexflow.NetCore.Tests
 {
@@ -43,6 +47,24 @@ namespace Wexflow.NetCore.Tests
                : @"C:\WexflowTesting\");
 
         private const string USERNAME = "admin";
+
+        static Helper()
+        {
+            var configPath = Path.Combine(AppContext.BaseDirectory, "log4net.config");
+            if (File.Exists(configPath))
+            {
+                var log4NetConfig = new XmlDocument();
+                using (var fs = File.OpenRead(configPath))
+                {
+                    log4NetConfig.Load(fs);
+                }
+
+                var repo = LogManager.CreateRepository(
+                    typeof(Logger).Assembly,
+                    typeof(Hierarchy));
+                XmlConfigurator.Configure(repo, log4NetConfig["log4net"]);
+            }
+        }
 
         public static async System.Threading.Tasks.Task SaveWorkflow(string xml, bool schedule)
         {
