@@ -20,6 +20,7 @@ env:
   BUILD_CONFIGURATION: Debug
   BUILD_PLATFORM: x64
   TEST_STEP_TIMEOUT_MINUTES: 20
+  PYFTPDLIB_VERSION: "2.1.0"
 
 jobs:
   test:
@@ -33,15 +34,15 @@ jobs:
     steps:
       # 1. Checkout repository
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # 2. Setup MSBuild for .NET Framework 4.8 projects
       - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
+        uses: microsoft/setup-msbuild@v3
 
       # 3. Setup .NET 10 SDK
       - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v3
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.x'
 
@@ -70,7 +71,7 @@ jobs:
       # 5. Start a local plain FTP server on 0.0.0.0:21 (user / password)
       - name: Start local FTP server
         run: |
-          python -m pip install --quiet pyftpdlib
+          python -m pip install --quiet "pyftpdlib==$env:PYFTPDLIB_VERSION"
           $ftpRoot = "C:\WexflowTesting\FTP"
           if (Test-Path $ftpRoot) {
             Remove-Item -Path "$ftpRoot\*" -Recurse -Force -ErrorAction SilentlyContinue
@@ -84,9 +85,10 @@ jobs:
           from pyftpdlib.handlers import FTPHandler
           from pyftpdlib.servers import FTPServer
 
-          ftp_root, stdout_path, stderr_path = sys.argv[1], sys.argv[2], sys.argv[3]
-          sys.stdout = open(stdout_path, 'w', buffering=1, encoding='utf-8')
-          sys.stderr = open(stderr_path, 'w', buffering=1, encoding='utf-8')
+          ftp_root, log_path = sys.argv[1], sys.argv[2]
+          log_file = open(log_path, 'w', buffering=1, encoding='utf-8')
+          sys.stdout = log_file
+          sys.stderr = log_file
 
           authorizer = DummyAuthorizer()
           authorizer.add_user('user', 'password', ftp_root, perm='elradfmwMT')
@@ -103,12 +105,11 @@ jobs:
           '@
 
           $scriptPath = Join-Path $env:RUNNER_TEMP "ftp_server.py"
-          $ftpOut = Join-Path $env:RUNNER_TEMP "ftp_stdout.log"
-          $ftpErr = Join-Path $env:RUNNER_TEMP "ftp_stderr.log"
+          $ftpLog = Join-Path $env:RUNNER_TEMP "ftp.log"
           Set-Content -Path $scriptPath -Value $ftpScript -Encoding UTF8
 
           $pythonExe = (Get-Command python).Source
-          $cmdLine = "`"$pythonExe`" `"$scriptPath`" `"$ftpRoot`" `"$ftpOut`" `"$ftpErr`""
+          $cmdLine = "`"$pythonExe`" `"$scriptPath`" `"$ftpRoot`" `"$ftpLog`""
           $proc = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
             CommandLine = $cmdLine
           }
@@ -130,8 +131,8 @@ jobs:
           }
 
           if (-not $ready) {
-            if (Test-Path $ftpErr) {
-              Get-Content -Path $ftpErr
+            if (Test-Path $ftpLog) {
+              Get-Content -Path $ftpLog
             }
             Write-Error "FTP server failed to start on port 21."
             exit 1
@@ -140,7 +141,7 @@ jobs:
       # 6. Cache FFmpeg binary
       - name: Cache FFmpeg
         id: cache-ffmpeg
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: C:\Program Files\ffmpeg\bin
           key: ffmpeg-builds-win64-v1
@@ -169,21 +170,36 @@ jobs:
           Copy-Item -Path $ffmpegExe -Destination (Join-Path $targetDir "ffmpeg.exe") -Force
           Remove-Item -Path $zipPath, $extractDir -Recurse -Force -ErrorAction SilentlyContinue
 
-      # 8. Restore NuGet packages and build the solution
-      - name: Restore and build solution
+      # 8. Cache NuGet packages
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/packages.config', '**/*.csproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      # 9. Restore NuGet packages
+      - name: Restore NuGet packages
+        run: |
+          msbuild $env:SOLUTION_FILE -t:Restore -m -nodeReuse:false -p:Configuration=$env:BUILD_CONFIGURATION -p:Platform="$env:BUILD_PLATFORM"
+
+      # 10. Build the solution
+      - name: Build solution
         id: build
         run: |
-          msbuild ${{ env.SOLUTION_FILE }} -t:Restore -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          msbuild ${{ env.SOLUTION_FILE }} -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64 -p:AllowUnsafeBlocks=true
+          msbuild $env:SOLUTION_FILE -m -nodeReuse:false -p:Configuration=$env:BUILD_CONFIGURATION -p:Platform="$env:BUILD_PLATFORM" -p:AllowUnsafeBlocks=true
 
-      # 9. Copy built .NET Framework 4.8 task assemblies and dependencies to test output
+      # 11. Copy built .NET Framework 4.8 task assemblies and dependencies to test output
       - name: Copy .NET Framework 4.8 task assemblies
         run: |
-          $testBin = "tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}"
+          $testBin = "tests\net\Wexflow.Tests\bin\$env:BUILD_PLATFORM\$env:BUILD_CONFIGURATION"
+          $platformPattern = [regex]::Escape($env:BUILD_PLATFORM)
+          $configPattern = [regex]::Escape($env:BUILD_CONFIGURATION)
           Get-ChildItem -Path "src\net" -Recurse -Include "*.dll", "*.exe" |
             Where-Object {
-              $_.FullName -match "\\bin\\(${{ env.BUILD_PLATFORM }}\\${{ env.BUILD_CONFIGURATION }}|${{ env.BUILD_CONFIGURATION }})\\" -and
+              $_.FullName -notmatch "\\obj\\" -and
+              $_.FullName -match "\\bin\\($platformPattern\\$configPattern|$configPattern)\\" -and
               $_.DirectoryName -notlike "*\ref"
             } |
             ForEach-Object {
@@ -193,21 +209,23 @@ jobs:
               }
             }
 
-      # 10. Run .NET Framework 4.8 tests
+      # 12. Run .NET Framework 4.8 tests
       - name: Run .NET Framework 4.8 tests
         timeout-minutes: ${{ fromJSON(env.TEST_STEP_TIMEOUT_MINUTES) }}
         run: |
-          dotnet test "tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\Wexflow.Tests.dll" --logger "console;verbosity=normal"
+          dotnet test "tests\net\Wexflow.Tests\bin\$env:BUILD_PLATFORM\$env:BUILD_CONFIGURATION\Wexflow.Tests.dll" --logger "console;verbosity=normal"
 
-      # 11. Run .NET 10 tests (runs even if .NET Framework 4.8 tests fail)
+      # 13. Run .NET 10 tests (runs even if .NET Framework 4.8 tests fail)
       - name: Run .NET 10 tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: ${{ fromJSON(env.TEST_STEP_TIMEOUT_MINUTES) }}
         run: |
-          Remove-Item -Path "C:\WexflowTesting\FTP\*" -Recurse -Force -ErrorAction SilentlyContinue
-          dotnet test "tests\netcore\Wexflow.NetCore.Tests\Wexflow.NetCore.Tests.csproj" -c ${{ env.BUILD_CONFIGURATION }} -p:Platform=${{ env.BUILD_PLATFORM }} --no-build --logger "console;verbosity=normal"
+          Remove-Item -Path "C:\WexflowTesting\*" -Recurse -Force -ErrorAction SilentlyContinue
+          Copy-Item -Path ".\samples\WexflowTesting\*" -Destination "C:\WexflowTesting\" -Recurse -Force
+          New-Item -ItemType Directory -Path "C:\WexflowTesting\FTP" -Force | Out-Null
+          dotnet test "tests\netcore\Wexflow.NetCore.Tests\Wexflow.NetCore.Tests.csproj" -c $env:BUILD_CONFIGURATION -p:Platform=$env:BUILD_PLATFORM --no-build --logger "console;verbosity=normal"
 
-      # 12. Upload Wexflow test logs
+      # 14. Upload Wexflow test logs
       - name: Upload Wexflow logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -215,8 +233,6 @@ jobs:
           name: wexflow-logs
           path: |
             tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\Wexflow.log*
-            tests\netcore\Wexflow.NetCore.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\net10.0\Wexflow.log*
-            tests\netcore\Wexflow.NetCore.Tests\bin\${{ env.BUILD_CONFIGURATION }}\net10.0\Wexflow.log*
-            ${{ runner.temp }}\ftp_stdout.log
-            ${{ runner.temp }}\ftp_stderr.log
+            tests\netcore\Wexflow.NetCore.Tests\**\Wexflow.log*
+            ${{ runner.temp }}\ftp.log
           if-no-files-found: ignore

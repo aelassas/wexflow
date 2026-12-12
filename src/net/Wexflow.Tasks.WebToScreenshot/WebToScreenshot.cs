@@ -23,37 +23,52 @@ namespace Wexflow.Tasks.WebToScreenshot
             Info("Taking screenshots...");
             var status = Status.Success;
 
-            var success = true;
-            var atLeastOneSuccess = false;
-
-            var options = new ChromeOptions();
-            options.AddArgument("--headless=new");
-            options.AddArgument("--no-sandbox");
-            options.AddArgument("--disable-dev-shm-usage");
-            options.AddArgument("--disable-gpu");
-            options.AddArgument("--window-size=1920,1080");
-
-            foreach (var url in Urls)
+            if (Urls != null && Urls.Length > 0)
             {
+                var success = true;
+                var atLeastOneSuccess = false;
+
+                var options = new ChromeOptions();
+                options.AddArgument("--headless=new");
+                options.AddArgument("--no-sandbox");
+                options.AddArgument("--disable-dev-shm-usage");
+                options.AddArgument("--disable-gpu");
+                options.AddArgument("--window-size=1920,1080");
+
                 try
                 {
                     using (var driver = CreateChromeDriver(options))
                     {
-                        driver.Navigate().GoToUrl(url);
-                        var ss = ((ITakesScreenshot)driver).GetScreenshot();
-
-                        var destFile = Path.Combine(Workflow.WorkflowTempFolder,
-                            $"WebToScreenshot_{DateTime.Now:yyyy-MM-dd-HH-mm-ss-fff}.png");
-
-                        ss.SaveAsFile(destFile);
-
-                        if (!atLeastOneSuccess)
+                        foreach (var url in Urls)
                         {
-                            atLeastOneSuccess = true;
-                        }
+                            try
+                            {
+                                driver.Navigate().GoToUrl(url);
+                                var ss = ((ITakesScreenshot)driver).GetScreenshot();
 
-                        InfoFormat("Screenshot of {0} taken with success -> {1}", url, destFile);
-                        Files.Add(new FileInf(destFile, Id));
+                                var destFile = Path.Combine(Workflow.WorkflowTempFolder,
+                                    $"WebToScreenshot_{DateTime.Now:yyyy-MM-dd-HH-mm-ss-fff}.png");
+
+                                ss.SaveAsFile(destFile);
+
+                                if (!atLeastOneSuccess)
+                                {
+                                    atLeastOneSuccess = true;
+                                }
+
+                                InfoFormat("Screenshot of {0} taken with success -> {1}", url, destFile);
+                                Files.Add(new FileInf(destFile, Id));
+                            }
+                            catch (ThreadAbortException)
+                            {
+                                throw;
+                            }
+                            catch (Exception e)
+                            {
+                                ErrorFormat("An error occured while taking the screenshot of {0}: {1}", url, e.Message);
+                                success = false;
+                            }
+                        }
                     }
                 }
                 catch (ThreadAbortException)
@@ -62,18 +77,18 @@ namespace Wexflow.Tasks.WebToScreenshot
                 }
                 catch (Exception e)
                 {
-                    ErrorFormat("An error occured while taking the screenshot of {0}: {1}", url, e.Message);
+                    ErrorFormat("An error occured while initializing ChromeDriver: {0}", e.Message);
                     success = false;
                 }
-            }
 
-            if (!success && atLeastOneSuccess)
-            {
-                status = Status.Warning;
-            }
-            else if (!success)
-            {
-                status = Status.Error;
+                if (!success && atLeastOneSuccess)
+                {
+                    status = Status.Warning;
+                }
+                else if (!success)
+                {
+                    status = Status.Error;
+                }
             }
 
             Info("Task finished.");
@@ -82,15 +97,18 @@ namespace Wexflow.Tasks.WebToScreenshot
 
         private static ChromeDriver CreateChromeDriver(ChromeOptions options)
         {
-            var driverDir = FindChromeDriverDirectory();
-            if (!string.IsNullOrEmpty(driverDir))
-            {
-                var service = ChromeDriverService.CreateDefaultService(driverDir);
-                service.HideCommandPromptWindow = true;
-                return new ChromeDriver(service, options);
-            }
+            var timeout = TimeSpan.FromSeconds(60);
+            var envDir = Environment.GetEnvironmentVariable("CHROMEWEBDRIVER");
+            var driverExe = Environment.OSVersion.Platform == PlatformID.Win32NT ? "chromedriver.exe" : "chromedriver";
 
-            return new ChromeDriver(options);
+            var service = !string.IsNullOrEmpty(envDir) && File.Exists(Path.Combine(envDir, driverExe))
+                ? ChromeDriverService.CreateDefaultService(envDir)
+                : ChromeDriverService.CreateDefaultService();
+
+            service.HideCommandPromptWindow = true;
+            service.InitializationTimeout = timeout;
+
+            return new ChromeDriver(service, options, timeout);
         }
 
         private static string FindChromeDriverDirectory()
