@@ -41,7 +41,7 @@ namespace Wexflow.NetCore.Tests
 
             // Check the workflow result
             var files = Directory.GetFiles(TempFolder, "FilesEqual*.xml", SearchOption.AllDirectories);
-            Assert.AreEqual(files.Length, 1);
+            Assert.AreEqual(1, files.Length);
 
             var content = File.ReadAllText(files[0]);
             Assert.AreEqual(ExpectedResult, content);
