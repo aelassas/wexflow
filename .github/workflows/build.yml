@@ -1,3 +1,9 @@
+# ==============================================================================
+# Workflow: build.yml
+# Description: Builds the Wexflow solution (.NET Framework 4.8 and .NET 10.0)
+#              in Release configuration on Windows.
+# ==============================================================================
+
 name: build
 
 on:
@@ -7,35 +13,53 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SOLUTION_FILE: Wexflow.sln
+  BUILD_CONFIGURATION: Release
+  BUILD_PLATFORM: "x64"
+
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
 
-    env:
-      SOLUTION_FILE: Wexflow.sln
-      BUILD_CONFIGURATION: Release
-      BUILD_PLATFORM: "x64"
+    defaults:
+      run:
+        shell: pwsh
 
     steps:
-    - name: Checkout Repository
-      uses: actions/checkout@v7
+      - name: Checkout Repository
+        uses: actions/checkout@v7
 
-    # 1. Setup MSBuild for the .NET 4.8 projects
-    - name: Setup MSBuild
-      uses: microsoft/setup-msbuild@v3
+      # 1. Setup MSBuild for the .NET Framework 4.8 projects
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
 
-    # 2. Setup .NET 10 SDK for the modern projects
-    - name: Setup .NET Core SDK
-      uses: actions/setup-dotnet@v6
-      with:
-        dotnet-version: '10.x' # Fetches the latest stable .NET 10 release
+      # 2. Setup .NET 10 SDK for the modern projects
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x' # Fetches the latest stable .NET 10 release
 
-    # 3. Restore all packages via MSBuild (forcing x64 architecture)
-    - name: Restore NuGet Packages
-      run: |
-        msbuild ${{ env.SOLUTION_FILE }} -t:Restore -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64
+      # 3. Cache NuGet packages
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/packages.config', '**/*.csproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
 
-    # 4. Build the hybrid solution (forcing x64 architecture)
-    - name: Build Solution
-      run: |
-        msbuild ${{ env.SOLUTION_FILE }} -p:Configuration=${{ env.BUILD_CONFIGURATION }} -p:Platform="${{ env.BUILD_PLATFORM }}" -p:MSBuildArchitecture=x64
+      # 4. Restore all packages via MSBuild
+      - name: Restore NuGet Packages
+        run: |
+          msbuild $env:SOLUTION_FILE -t:Restore -m -nodeReuse:false -p:Configuration=$env:BUILD_CONFIGURATION -p:Platform="$env:BUILD_PLATFORM"
+
+      # 5. Build the hybrid solution
+      - name: Build Solution
+        run: |
+          msbuild $env:SOLUTION_FILE -m -nodeReuse:false -p:Configuration=$env:BUILD_CONFIGURATION -p:Platform="$env:BUILD_PLATFORM"

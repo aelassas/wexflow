@@ -232,7 +232,6 @@ jobs:
         with:
           name: wexflow-logs
           path: |
-            tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\Wexflow.log*
-            tests\netcore\Wexflow.NetCore.Tests\**\Wexflow.log*
+            **\Wexflow.log*
             ${{ runner.temp }}\ftp.log
           if-no-files-found: ignore
