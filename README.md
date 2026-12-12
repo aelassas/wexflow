@@ -1,7 +1,7 @@
 [![build](https://github.com/aelassas/wexflow/actions/workflows/build.yml/badge.svg)](https://github.com/aelassas/wexflow/actions/workflows/build.yml)
 [![test](https://github.com/aelassas/wexflow/actions/workflows/test.yml/badge.svg)](https://github.com/aelassas/wexflow/actions/workflows/test.yml)
-[![Docker Image](https://img.shields.io/docker/v/aelassas/wexflow?sort=semver&label=docker&logo=docker)](https://hub.docker.com/r/aelassas/wexflow)
-[![NuGet](https://img.shields.io/nuget/v/Wexflow.svg)](https://www.nuget.org/packages/Wexflow/)
+[![Docker Image](https://img.shields.io/docker/v/aelassas/wexflow?sort=semver&label=docker&logo=docker&color=brightgreen)](https://hub.docker.com/r/aelassas/wexflow)
+[![NuGet](https://img.shields.io/nuget/v/Wexflow.svg?color=brightgreen)](https://www.nuget.org/packages/Wexflow/)
 
 <!--
 [![build](https://github.com/aelassas/wexflow/actions/workflows/build.yml/badge.svg)](https://github.com/aelassas/wexflow/actions/workflows/build.yml)
