@@ -217,5 +217,6 @@ jobs:
             tests\net\Wexflow.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\Wexflow.log*
             tests\netcore\Wexflow.NetCore.Tests\bin\${{ env.BUILD_PLATFORM }}\${{ env.BUILD_CONFIGURATION }}\net10.0\Wexflow.log*
             tests\netcore\Wexflow.NetCore.Tests\bin\${{ env.BUILD_CONFIGURATION }}\net10.0\Wexflow.log*
+            ${{ runner.temp }}\ftp_stdout.log
             ${{ runner.temp }}\ftp_stderr.log
           if-no-files-found: ignore
