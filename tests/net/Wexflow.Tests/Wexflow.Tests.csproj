@@ -193,6 +193,7 @@
     <Compile Include="WebToScreenshot.cs" />
     <Compile Include="Wmi.cs" />
     <Compile Include="Workflow.cs" />
+    <Compile Include="WorkflowVariableSubstitutionTests.cs" />
     <Compile Include="XmlToCsv.cs" />
     <Compile Include="Xslt.cs" />
     <Compile Include="YamlToJson.cs" />
