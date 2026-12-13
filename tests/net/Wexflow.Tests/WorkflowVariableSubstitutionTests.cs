@@ -54,7 +54,7 @@ namespace Wexflow.Tests
                     <Variable name=""local"" value=""shortLocal"" />
                     <Variable name=""localLong"" value=""longLocal"" />
                   </LocalVariables>
-                  <Values global='$nameLong' local='$localLong' rest='$restLong' literal='$cash' unknown='$nameLongSuffix' />
+                  <Values global=""$nameLong"" local=""$localLong"" rest=""$restLong"" literal=""$cash"" unknown=""$nameLongSuffix"" />
                 </Workflow>
                 ";
             var parse = typeof(Core.Workflow).GetMethod("Parse", BindingFlags.Instance | BindingFlags.NonPublic);
