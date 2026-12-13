@@ -11,6 +11,9 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -71,7 +74,7 @@ jobs:
       # 5. Start a local plain FTP server on 0.0.0.0:21 (user / password)
       - name: Start local FTP server
         run: |
-          python -m pip install --quiet "pyftpdlib==$env:PYFTPDLIB_VERSION"
+          python -m pip install --quiet --disable-pip-version-check "pyftpdlib==$env:PYFTPDLIB_VERSION"
           $ftpRoot = "C:\WexflowTesting\FTP"
           if (Test-Path $ftpRoot) {
             Remove-Item -Path "$ftpRoot\*" -Recurse -Force -ErrorAction SilentlyContinue
@@ -179,26 +182,20 @@ jobs:
           restore-keys: |
             nuget-${{ runner.os }}-
 
-      # 9. Restore NuGet packages
-      - name: Restore NuGet packages
-        run: |
-          msbuild $env:SOLUTION_FILE -t:Restore -m -nodeReuse:false -p:Configuration=$env:BUILD_CONFIGURATION -p:Platform="$env:BUILD_PLATFORM"
-
-      # 10. Build the solution
-      - name: Build solution
+      # 9. Restore and build the solution in a single MSBuild pass
+      - name: Restore and build solution
         id: build
         run: |
-          msbuild $env:SOLUTION_FILE -m -nodeReuse:false -p:Configuration=$env:BUILD_CONFIGURATION -p:Platform="$env:BUILD_PLATFORM" -p:AllowUnsafeBlocks=true
+          msbuild $env:SOLUTION_FILE -restore -m -nodeReuse:false -p:Configuration=$env:BUILD_CONFIGURATION -p:Platform="$env:BUILD_PLATFORM" -p:AllowUnsafeBlocks=true
 
-      # 11. Copy built .NET Framework 4.8 task assemblies and dependencies to test output
+      # 10. Copy built .NET Framework 4.8 task assemblies and dependencies to test output
       - name: Copy .NET Framework 4.8 task assemblies
         run: |
           $testBin = "tests\net\Wexflow.Tests\bin\$env:BUILD_PLATFORM\$env:BUILD_CONFIGURATION"
           $platformPattern = [regex]::Escape($env:BUILD_PLATFORM)
           $configPattern = [regex]::Escape($env:BUILD_CONFIGURATION)
-          Get-ChildItem -Path "src\net" -Recurse -Include "*.dll", "*.exe" |
+          Get-ChildItem -Path "src\net\*\bin" -Recurse -Include "*.dll", "*.exe" |
             Where-Object {
-              $_.FullName -notmatch "\\obj\\" -and
               $_.FullName -match "\\bin\\($platformPattern\\$configPattern|$configPattern)\\" -and
               $_.DirectoryName -notlike "*\ref"
             } |
@@ -209,13 +206,13 @@ jobs:
               }
             }
 
-      # 12. Run .NET Framework 4.8 tests
+      # 11. Run .NET Framework 4.8 tests
       - name: Run .NET Framework 4.8 tests
         timeout-minutes: ${{ fromJSON(env.TEST_STEP_TIMEOUT_MINUTES) }}
         run: |
           dotnet test "tests\net\Wexflow.Tests\bin\$env:BUILD_PLATFORM\$env:BUILD_CONFIGURATION\Wexflow.Tests.dll" --logger "console;verbosity=normal"
 
-      # 13. Run .NET 10 tests (runs even if .NET Framework 4.8 tests fail)
+      # 12. Run .NET 10 tests (runs even if .NET Framework 4.8 tests fail)
       - name: Run .NET 10 tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: ${{ fromJSON(env.TEST_STEP_TIMEOUT_MINUTES) }}
@@ -225,7 +222,7 @@ jobs:
           New-Item -ItemType Directory -Path "C:\WexflowTesting\FTP" -Force | Out-Null
           dotnet test "tests\netcore\Wexflow.NetCore.Tests\Wexflow.NetCore.Tests.csproj" -c $env:BUILD_CONFIGURATION -p:Platform=$env:BUILD_PLATFORM --no-build --logger "console;verbosity=normal"
 
-      # 14. Upload Wexflow test logs
+      # 13. Upload Wexflow test logs
       - name: Upload Wexflow logs
         if: always()
         uses: actions/upload-artifact@v7
