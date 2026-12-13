@@ -2,7 +2,6 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading;
 using System.Xml.Linq;
 using Wexflow.Core;
 
@@ -75,17 +74,19 @@ namespace Wexflow.Tasks.FilesDecryptor
 
                     UnicodeEncoding ue = new();
 
-                    //RijndaelManaged rmcrypto = new()
-                    //{
-                    //    KeySize = 256,
-                    //    BlockSize = 128
-                    //};
                     using var rmcrypto = Aes.Create();
                     rmcrypto.KeySize = 256;
                     rmcrypto.BlockSize = 128;
-                    Rfc2898DeriveBytes key = new(ue.GetBytes(passphrase), saltBytes, derivationIterations, HashAlgorithmName.SHA256);
-                    rmcrypto.Key = key.GetBytes(rmcrypto.KeySize / 8);
-                    rmcrypto.IV = key.GetBytes(rmcrypto.BlockSize / 8);
+                    var keySize = rmcrypto.KeySize / 8;
+                    var ivSize = rmcrypto.BlockSize / 8;
+                    var derivedBytes = Rfc2898DeriveBytes.Pbkdf2(
+                        ue.GetBytes(passphrase),
+                        saltBytes,
+                        derivationIterations,
+                        HashAlgorithmName.SHA256,
+                        keySize + ivSize);
+                    rmcrypto.Key = derivedBytes[..keySize];
+                    rmcrypto.IV = derivedBytes[keySize..];
                     rmcrypto.Padding = PaddingMode.PKCS7;
                     rmcrypto.Mode = CipherMode.CBC;
 

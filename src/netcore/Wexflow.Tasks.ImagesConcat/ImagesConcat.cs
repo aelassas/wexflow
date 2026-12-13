@@ -66,7 +66,7 @@ namespace Wexflow.Tasks.ImagesConcat
                 var width = 0;
                 foreach (var imageFile in imageFiles)
                 {
-                    var img = SKImage.FromEncodedData(imageFile.Path);
+                    using var img = SKImage.FromEncodedData(imageFile.Path);
                     imageHeights.Add(img.Height);
                     width += img.Width;
                 }
@@ -82,17 +82,16 @@ namespace Wexflow.Tasks.ImagesConcat
                     foreach (var imageFile in imageFiles)
                     {
                         Workflow.CancellationTokenSource.Token.ThrowIfCancellationRequested();
-                        var image = SKImage.FromEncodedData(imageFile.Path);
-                        var bitmap = SKBitmap.FromImage(image);
+                        using var image = SKImage.FromEncodedData(imageFile.Path);
                         if (nIndex == 0)
                         {
-                            canvas.DrawBitmap(bitmap, new SKPoint(0, 0));
+                            canvas.DrawImage(image, new SKPoint(0, 0), SKSamplingOptions.Default);
                             nIndex++;
                             width = image.Width;
                         }
                         else
                         {
-                            canvas.DrawBitmap(bitmap, new SKPoint(width, 0));
+                            canvas.DrawImage(image, new SKPoint(width, 0), SKSamplingOptions.Default);
                             width += image.Width;
                         }
                         if (!Workflow.CancellationTokenSource.Token.IsCancellationRequested)

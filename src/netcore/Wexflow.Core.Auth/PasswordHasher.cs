@@ -20,11 +20,7 @@ namespace Wexflow.Core.Auth
                 rng.GetBytes(salt);
             }
 
-            byte[] hash;
-            using (var pbkdf2 = new Rfc2898DeriveBytes(password, salt, Iterations, HashAlgorithmName.SHA256))
-            {
-                hash = pbkdf2.GetBytes(HashSize);
-            }
+            var hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, HashSize);
 
             var combined = new byte[1 + SaltSize + HashSize];
             combined[0] = 0x01; // version byte
@@ -57,11 +53,7 @@ namespace Wexflow.Core.Auth
             Buffer.BlockCopy(decoded, 1, salt, 0, SaltSize);
             Buffer.BlockCopy(decoded, 1 + SaltSize, storedSubkey, 0, HashSize);
 
-            byte[] computedSubkey;
-            using (var pbkdf2 = new Rfc2898DeriveBytes(password, salt, Iterations, HashAlgorithmName.SHA256))
-            {
-                computedSubkey = pbkdf2.GetBytes(HashSize);
-            }
+            var computedSubkey = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, HashSize);
 
             return FixedTimeEquals(storedSubkey, computedSubkey);
         }

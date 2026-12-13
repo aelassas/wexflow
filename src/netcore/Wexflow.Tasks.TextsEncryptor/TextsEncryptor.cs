@@ -2,7 +2,6 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading;
 using System.Xml.Linq;
 using Wexflow.Core;
 
@@ -88,9 +87,12 @@ namespace Wexflow.Tasks.TextsEncryptor
             var saltStringBytes = Generate128BitsOfRandomEntropy();
             var ivStringBytes = Generate128BitsOfRandomEntropy();
             var plainTextBytes = Encoding.UTF8.GetBytes(plainText);
-            using Rfc2898DeriveBytes password = new(passPhrase, saltStringBytes, derivationIterations, HashAlgorithmName.SHA256);
-            var keyBytes = password.GetBytes(keySize / 8);
-            //using RijndaelManaged symmetricKey = new();
+            var keyBytes = Rfc2898DeriveBytes.Pbkdf2(
+                passPhrase,
+                saltStringBytes,
+                derivationIterations,
+                HashAlgorithmName.SHA256,
+                keySize / 8);
             using var symmetricKey = Aes.Create();
             symmetricKey.BlockSize = 128;
             symmetricKey.Mode = CipherMode.CBC;

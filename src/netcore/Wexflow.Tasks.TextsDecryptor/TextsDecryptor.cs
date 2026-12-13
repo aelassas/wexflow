@@ -3,7 +3,6 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading;
 using System.Xml.Linq;
 using Wexflow.Core;
 
@@ -94,9 +93,12 @@ namespace Wexflow.Tasks.TextsDecryptor
             // Get the actual cipher text bytes by removing the first 64 bytes from the cipherText string.
             var cipherTextBytes = cipherTextBytesWithSaltAndIv.Skip(keysize / 8 * 2).Take(cipherTextBytesWithSaltAndIv.Length - (keysize / 8 * 2)).ToArray();
 
-            using Rfc2898DeriveBytes password = new(passPhrase, saltStringBytes, derivationIterations, HashAlgorithmName.SHA256);
-            var keyBytes = password.GetBytes(keysize / 8);
-            //using RijndaelManaged symmetricKey = new();
+            var keyBytes = Rfc2898DeriveBytes.Pbkdf2(
+                passPhrase,
+                saltStringBytes,
+                derivationIterations,
+                HashAlgorithmName.SHA256,
+                keysize / 8);
             using var symmetricKey = Aes.Create();
             symmetricKey.BlockSize = 128;
             symmetricKey.Mode = CipherMode.CBC;

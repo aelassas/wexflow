@@ -84,9 +84,8 @@ namespace Wexflow.Tasks.ImagesOverlay
                     foreach (var imageFile in imageFiles)
                     {
                         Workflow.CancellationTokenSource.Token.ThrowIfCancellationRequested();
-                        var image = SKImage.FromEncodedData(imageFile.Path);
-                        var bitmap = SKBitmap.FromImage(image);
-                        canvas.DrawBitmap(bitmap, new SKPoint(0, 0));
+                        using var image = SKImage.FromEncodedData(imageFile.Path);
+                        canvas.DrawImage(image, new SKPoint(0, 0), SKSamplingOptions.Default);
                         if (!Workflow.CancellationTokenSource.Token.IsCancellationRequested)
                         {
                             WaitOne();
