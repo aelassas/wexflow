@@ -1525,9 +1525,9 @@ namespace Wexflow.Server
                     return Nancy.HttpStatusCode.Unauthorized;
                 }
 
-                dynamic res = TimeSpan.TryParse(args.period.ToString(), out TimeSpan _);
-                dynamic resStr = JsonConvert.SerializeObject(res);
-                dynamic resBytes = Encoding.UTF8.GetBytes(resStr);
+                bool res = TimeSpan.TryParse(args.period?.ToString(), out TimeSpan _);
+                string resStr = JsonConvert.SerializeObject(res);
+                byte[] resBytes = Encoding.UTF8.GetBytes(resStr);
 
                 return new Response
                 {

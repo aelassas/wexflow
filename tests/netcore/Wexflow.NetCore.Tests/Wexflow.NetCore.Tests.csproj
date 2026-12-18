@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
     <PackageReference Include="MSTest.TestAdapter" Version="4.5.1" />
     <PackageReference Include="MSTest.TestFramework" Version="4.5.1" />
@@ -19,9 +20,16 @@
     <None Update="log4net.config">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Update="Samples\Workflow_ExecutionGraph.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="Samples\Workflow_ExecutionGraph.xml">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\..\src\netcore\Wexflow.Server\Wexflow.Server.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.Approval\Wexflow.Tasks.Approval.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.CsvToJson\Wexflow.Tasks.CsvToJson.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.CsvToSql\Wexflow.Tasks.CsvToSql.csproj" />

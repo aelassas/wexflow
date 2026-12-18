@@ -1,0 +1,329 @@
+{
+	"WorkflowInfo": {
+		"Id": 43,
+		"Name": "Workflow_ExecutionGraph",
+		"FilePath": null,
+		"LaunchType": 1,
+		"IsEnabled": true,
+		"IsApproval": false,
+		"EnableParallelJobs": true,
+		"Description": "Workflow_ExecutionGraph",
+		"Period": "00:00:00",
+		"CronExpression": null,
+		"RetryCount": 0,
+		"RetryTimeout": 1500,
+		"LocalVariables": [],
+		"Status": "Pending"
+	},
+	"Tasks": [
+		{
+			"Id": 98,
+			"Name": "Now",
+			"Description": "Getting current day",
+			"IsEnabled": true,
+			"Settings": [
+				{
+					"Name": "culture",
+					"Value": "en-US",
+					"Attributes": []
+				},
+				{
+					"Name": "format",
+					"Value": "dddd",
+					"Attributes": []
+				}
+			]
+		},
+		{
+			"Id": 99,
+			"Name": "FileExists",
+			"Description": "Checking file",
+			"IsEnabled": true,
+			"Settings": [
+				{
+					"Name": "file",
+					"Value": "C:\\WexflowTesting\\file1.txt",
+					"Attributes": []
+				}
+			]
+		},
+		{
+			"Id": 6,
+			"Name": "Wait",
+			"Description": "Waiting for 5 seconds...",
+			"IsEnabled": true,
+			"Settings": [
+				{
+					"Name": "duration",
+					"Value": "00.00:00:05",
+					"Attributes": []
+				}
+			]
+		},
+		{
+			"Id": 7,
+			"Name": "Wait",
+			"Description": "Waiting for 3 seconds...",
+			"IsEnabled": true,
+			"Settings": [
+				{
+					"Name": "duration",
+					"Value": "00.00:00:03",
+					"Attributes": []
+				}
+			]
+		},
+		{
+			"Id": 8,
+			"Name": "Wait",
+			"Description": "Waiting for 1 seconds...",
+			"IsEnabled": true,
+			"Settings": [
+				{
+					"Name": "duration",
+					"Value": "00.00:00:01",
+					"Attributes": []
+				}
+			]
+		},
+		{
+			"Id": 9,
+			"Name": "Wait",
+			"Description": "Waiting for 4 seconds...",
+			"IsEnabled": true,
+			"Settings": [
+				{
+					"Name": "duration",
+					"Value": "00.00:00:04",
+					"Attributes": []
+				}
+			]
+		},
+		{
+			"Id": 10,
+			"Name": "Wait",
+			"Description": "Waiting for 3 seconds...",
+			"IsEnabled": true,
+			"Settings": [
+				{
+					"Name": "duration",
+					"Value": "00.00:00:03",
+					"Attributes": []
+				}
+			]
+		},
+		{
+			"Id": 11,
+			"Name": "Wait",
+			"Description": "Waiting for 2 seconds...",
+			"IsEnabled": true,
+			"Settings": [
+				{
+					"Name": "duration",
+					"Value": "00.00:00:02",
+					"Attributes": []
+				}
+			]
+		}
+	],
+	"ExecutionGraph": {
+		"Nodes": [
+			{
+				"Id": 8,
+				"ParentId": -1,
+				"Depth": 0
+			},
+			{
+				"IfId": 99,
+				"DoNodes": [
+					{
+						"Id": 6,
+						"ParentId": -1,
+						"Depth": 1
+					},
+					{
+						"Id": 7,
+						"ParentId": 6,
+						"Depth": 1
+					},
+					{
+						"Id": 8,
+						"ParentId": 7,
+						"Depth": 1
+					}
+				],
+				"ElseNodes": [
+					{
+						"Id": 9,
+						"ParentId": -1,
+						"Depth": 1
+					},
+					{
+						"Id": 10,
+						"ParentId": 9,
+						"Depth": 1
+					},
+					{
+						"Id": 11,
+						"ParentId": 10,
+						"Depth": 1
+					}
+				],
+				"Id": 100,
+				"ParentId": 8,
+				"Depth": 0
+			},
+			{
+				"Id": 11,
+				"ParentId": 100,
+				"Depth": 1
+			},
+			{
+				"WhileId": 99,
+				"Nodes": [
+					{
+						"Id": 6,
+						"ParentId": -1,
+						"Depth": 2
+					},
+					{
+						"Id": 7,
+						"ParentId": 6,
+						"Depth": 2
+					},
+					{
+						"Id": 8,
+						"ParentId": 7,
+						"Depth": 2
+					}
+				],
+				"Id": 101,
+				"ParentId": 11,
+				"Depth": 1
+			},
+			{
+				"Id": 10,
+				"ParentId": 101,
+				"Depth": 2
+			},
+			{
+				"SwitchId": 98,
+				"Cases": [
+					{
+						"Value": "Monday",
+						"Nodes": [
+							{
+								"Id": 6,
+								"ParentId": -1,
+								"Depth": 3
+							},
+							{
+								"Id": 7,
+								"ParentId": 6,
+								"Depth": 3
+							},
+							{
+								"Id": 8,
+								"ParentId": 7,
+								"Depth": 3
+							}
+						]
+					},
+					{
+						"Value": "Wednesday",
+						"Nodes": [
+							{
+								"Id": 9,
+								"ParentId": -1,
+								"Depth": 3
+							},
+							{
+								"Id": 10,
+								"ParentId": 9,
+								"Depth": 3
+							},
+							{
+								"Id": 11,
+								"ParentId": 10,
+								"Depth": 3
+							}
+						]
+					}
+				],
+				"Default": [
+					{
+						"Id": 6,
+						"ParentId": -1,
+						"Depth": 3
+					},
+					{
+						"Id": 7,
+						"ParentId": 6,
+						"Depth": 3
+					}
+				],
+				"Id": 102,
+				"ParentId": 10,
+				"Depth": 2
+			}
+		],
+		"OnSuccess": {
+			"Nodes": [
+				{
+					"Id": 6,
+					"ParentId": -1,
+					"Depth": 0
+				},
+				{
+					"Id": 7,
+					"ParentId": 6,
+					"Depth": 0
+				},
+				{
+					"Id": 8,
+					"ParentId": 7,
+					"Depth": 0
+				}
+			]
+		},
+		"OnWarning": {
+			"Nodes": [
+				{
+					"Id": 9,
+					"ParentId": -1,
+					"Depth": 0
+				},
+				{
+					"Id": 10,
+					"ParentId": 9,
+					"Depth": 0
+				},
+				{
+					"Id": 11,
+					"ParentId": 10,
+					"Depth": 0
+				}
+			]
+		},
+		"OnError": {
+			"Nodes": [
+				{
+					"Id": 8,
+					"ParentId": -1,
+					"Depth": 0
+				},
+				{
+					"Id": 9,
+					"ParentId": 8,
+					"Depth": 0
+				},
+				{
+					"Id": 10,
+					"ParentId": 9,
+					"Depth": 0
+				}
+			]
+		},
+		"OnRejected": null
+	}
+}

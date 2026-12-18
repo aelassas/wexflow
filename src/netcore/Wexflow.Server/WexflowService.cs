@@ -521,13 +521,17 @@ namespace Wexflow.Server
                     string.IsNullOrEmpty(context.Request.RouteValues["jobId"]?.ToString())
                     )
                 {
-                    throw new BadHttpRequestException("Missing or invalid workflowId or jobId.");
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    await context.Response.WriteAsync("Missing or invalid workflowId or jobId.");
+                    return;
                 }
 
                 var workflow = WexflowServer.WexflowEngine.Workflows.FirstOrDefault(wf => wf.Id == workflowId);
                 if (workflow == null)
                 {
-                    throw new BadHttpRequestException("Invalid workflowId.");
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    await context.Response.WriteAsync("Invalid workflowId.");
+                    return;
                 }
 
                 // check user profile

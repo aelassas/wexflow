@@ -106,6 +106,15 @@ namespace Wexflow.Server
                     return null;
                 }
 
+                // Skip API routes so parameters containing characters like ':' never hit the filesystem
+                var root = $"/{WexflowService.ROOT.Trim('/')}";
+                if (root != "/" &&
+                    (string.Equals(requestPath, root, StringComparison.OrdinalIgnoreCase) ||
+                     requestPath.StartsWith($"{root}/", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return null;
+                }
+
                 // Map to your external admin folder
                 var relativePath = requestPath.Substring(mountPath.Length).TrimStart('/');
                 if (string.IsNullOrEmpty(relativePath))
@@ -113,14 +122,27 @@ namespace Wexflow.Server
                     relativePath = "index.html";
                 }
 
-                var filePath = Path.Combine(adminFolder, relativePath);
+                string normalizedAdminFolder;
+                string fullPath;
+                try
+                {
+                    var filePath = Path.Combine(adminFolder, relativePath);
 
-                // Prevent directory traversal
-                var normalizedAdminFolder = Path
-                .GetFullPath(adminFolder)
-                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    // Prevent directory traversal
+                    normalizedAdminFolder = Path
+                        .GetFullPath(adminFolder)
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
-                var fullPath = Path.GetFullPath(filePath);
+                    fullPath = Path.GetFullPath(filePath);
+                }
+                catch (ArgumentException)
+                {
+                    return null;
+                }
+                catch (NotSupportedException)
+                {
+                    return null;
+                }
 
                 if (!fullPath.StartsWith(normalizedAdminFolder, StringComparison.OrdinalIgnoreCase))
                 {

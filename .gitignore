@@ -35,6 +35,7 @@ $tf*/
 .vs/
 setup/*.tar.gz
 setup/*.zip
+src/**/*.zip
 setup/*.zip.tmp
 setup/Wexflow.app/
 !setup/net/Wexflow.Scripts.CosmosDB/*.exe.config
