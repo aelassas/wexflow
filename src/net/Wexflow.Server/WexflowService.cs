@@ -3218,10 +3218,23 @@ namespace Wexflow.Server
         {
             Get(GetPattern("user"), args =>
             {
-                var qusername = Context.CurrentUser.Identity.Name;
-
+                var qusername = Context.CurrentUser?.Identity?.Name;
                 string username = Request.Query["username"].ToString();
 
+                var othuser = WexflowServer.WexflowEngine.GetUser(qusername);
+                if (othuser == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
+
+                var isSelf = string.Equals(qusername, username, StringComparison.OrdinalIgnoreCase);
+                var isAdmin = othuser.UserProfile == Core.Db.UserProfile.SuperAdministrator
+                    || othuser.UserProfile == Core.Db.UserProfile.Administrator;
+
+                if (!isSelf && !isAdmin)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 var user = WexflowServer.WexflowEngine.GetUser(username);
                 var dateTimeFormat = WexflowServer.Config["DateTimeFormat"];
@@ -3232,7 +3245,6 @@ namespace Wexflow.Server
                     {
                         Id = user.GetDbId(),
                         Username = user.Username,
-                        Password = user.Password,
                         UserProfile = (UserProfile)(int)user.UserProfile,
                         Email = user.Email,
                         CreatedOn = user.CreatedOn.ToString(dateTimeFormat),
@@ -3248,7 +3260,6 @@ namespace Wexflow.Server
                         Contents = s => s.Write(uBytes, 0, uBytes.Length)
                     };
                 }
-
 
                 return new Response
                 {

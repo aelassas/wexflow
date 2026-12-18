@@ -502,10 +502,10 @@ namespace Wexflow.Server
 
                             // End monitoring when reaching a terminal execution state
                             if (Enum.TryParse<Core.Db.Status>(status, ignoreCase: true, out var parsedStatus) &&
-                                parsedStatus is Core.Db.Status.Done 
-                                or Core.Db.Status.Failed 
-                                or Core.Db.Status.Warning 
-                                or Core.Db.Status.Stopped 
+                                parsedStatus is Core.Db.Status.Done
+                                or Core.Db.Status.Failed
+                                or Core.Db.Status.Warning
+                                or Core.Db.Status.Stopped
                                 or Core.Db.Status.Rejected)
                             {
                                 break;
@@ -3030,35 +3030,40 @@ namespace Wexflow.Server
             _ = _endpoints.MapGet(GetPattern("user"), async context =>
             {
                 var qusername = context.User.Identity?.Name;
-
                 var username = context.Request.Query["username"].ToString();
 
                 var othuser = WexflowServer.WexflowEngine.GetUser(qusername);
-
-                if (othuser != null)
-                {
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-                    var dateTimeFormat = WexflowServer.Config["DateTimeFormat"];
-
-                    if (user != null)
-                    {
-                        User u = new()
-                        {
-                            Id = user.GetDbId(),
-                            Username = user.Username,
-                            Password = user.Password,
-                            UserProfile = (UserProfile)(int)user.UserProfile,
-                            Email = user.Email,
-                            CreatedOn = user.CreatedOn.ToString(dateTimeFormat),
-                            ModifiedOn = user.ModifiedOn.ToString(dateTimeFormat)
-                        };
-
-                        await context.Response.WriteAsync(JsonConvert.SerializeObject(u));
-                    }
-                }
-                else
+                if (othuser == null)
                 {
                     await Unauthorized(context);
+                    return;
+                }
+
+                var isSelf = string.Equals(qusername, username, StringComparison.OrdinalIgnoreCase);
+                var isAdmin = othuser.UserProfile == Core.Db.UserProfile.SuperAdministrator
+                    || othuser.UserProfile == Core.Db.UserProfile.Administrator;
+
+                if (!isSelf && !isAdmin)
+                {
+                    await Unauthorized(context);
+                    return;
+                }
+
+                var user = WexflowServer.WexflowEngine.GetUser(username);
+                if (user != null)
+                {
+                    var dateTimeFormat = WexflowServer.Config["DateTimeFormat"];
+                    User u = new()
+                    {
+                        Id = user.GetDbId(),
+                        Username = user.Username,
+                        UserProfile = (UserProfile)(int)user.UserProfile,
+                        Email = user.Email,
+                        CreatedOn = user.CreatedOn.ToString(dateTimeFormat),
+                        ModifiedOn = user.ModifiedOn.ToString(dateTimeFormat)
+                    };
+
+                    await context.Response.WriteAsync(JsonConvert.SerializeObject(u));
                 }
             });
         }
