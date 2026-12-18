@@ -191,7 +191,7 @@ namespace Wexflow.Server.Tests
 
             if (WexflowServer.WexflowEngine != null)
             {
-                await WexflowServer.WexflowEngine.Stop(true, true);
+                await WexflowServer.WexflowEngine.Stop(false, true);
             }
 
             if (Host != null)

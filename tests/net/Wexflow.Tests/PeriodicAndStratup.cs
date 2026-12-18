@@ -59,14 +59,29 @@ namespace Wexflow.Tests
         public void PeriodicAndStratupTest()
         {
             // Periodic test
-            Thread.Sleep(7 * 1000); // 7 secs
-            var files = GetFiles(PeriodicFolder);
+            var files = WaitForFiles(PeriodicFolder, expectedCount: 1, timeoutMs: 20_000);
             Assert.AreEqual(1, files.Length);
 
             // Startup test
-            Thread.Sleep(1000); // 1000
-            files = GetFiles(StartupFolder);
+            files = WaitForFiles(StartupFolder, expectedCount: 1, timeoutMs: 10_000);
             Assert.AreEqual(1, files.Length);
+        }
+
+        private static string[] WaitForFiles(string folder, int expectedCount, int timeoutMs)
+        {
+            var deadline = System.DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            string[] files;
+            do
+            {
+                files = GetFiles(folder);
+                if (files.Length >= expectedCount)
+                {
+                    return files;
+                }
+                Thread.Sleep(250);
+            } while (System.DateTime.UtcNow < deadline);
+
+            return files;
         }
 
         private static string[] GetFiles(string folder)

@@ -195,7 +195,7 @@ namespace Wexflow.Server.Tests
             BaseUrl = $"http://127.0.0.1:{port}/";
             _webApp = WebApp.Start<TestStartup>(BaseUrl);
 
-            Client = new HttpClient
+            Client = new HttpClient(new HttpClientHandler { UseCookies = false })
             {
                 BaseAddress = new Uri(BaseUrl)
             };
@@ -219,7 +219,7 @@ namespace Wexflow.Server.Tests
 
             if (WexflowServer.WexflowEngine != null)
             {
-                await WexflowServer.WexflowEngine.Stop(true, true);
+                await WexflowServer.WexflowEngine.Stop(false, true);
             }
 
             try

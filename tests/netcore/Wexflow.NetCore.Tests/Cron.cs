@@ -58,9 +58,25 @@ namespace Wexflow.NetCore.Tests
         [TestMethod]
         public void CronTest()
         {
-            Thread.Sleep(7 * 1000); // 7 seconds
-            var files = GetFiles(CronFolder);
+            var files = WaitForFiles(CronFolder, expectedCount: 1, timeoutMs: 20_000);
             Assert.AreEqual(1, files.Length);
+        }
+
+        private static string[] WaitForFiles(string folder, int expectedCount, int timeoutMs)
+        {
+            var deadline = System.DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            string[] files;
+            do
+            {
+                files = GetFiles(folder);
+                if (files.Length >= expectedCount)
+                {
+                    return files;
+                }
+                Thread.Sleep(250);
+            } while (System.DateTime.UtcNow < deadline);
+
+            return files;
         }
 
         private static string[] GetFiles(string folder)
