@@ -16,7 +16,6 @@ using System.Net;
 using System.Net.Mail;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Web.UI.WebControls;
 using System.Xml.Linq;
 using System.Xml.XPath;
 using Wexflow.Core;
@@ -50,8 +49,7 @@ namespace Wexflow.Server
             //
             // Index
             //
-            Get("/", _ => Response.AsRedirect("/admin/index.html"));
-            Get("/admin", _ => Response.AsRedirect("/"));
+            Get("/", _ => Response.AsRedirect("/index.html"));
             Get("/swagger-ui", _ => Response.AsRedirect("/swagger-ui/index.html"));
             Get("/swagger", _ => Response.AsRedirect("/swagger-ui"));
 
@@ -182,6 +180,52 @@ namespace Wexflow.Server
 
         private static string GetPattern(string pattern) => $"/{ROOT}/{pattern}";
 
+        private static Core.Db.User GetAuthenticatedUser(NancyContext context)
+        {
+            var username = context.CurrentUser?.Identity?.Name;
+            if (string.IsNullOrWhiteSpace(username))
+            {
+                return null;
+            }
+            return WexflowServer.WexflowEngine.GetUser(username);
+        }
+
+        private static bool IsAdmin(Core.Db.User user)
+        {
+            return user != null &&
+                (user.UserProfile == Core.Db.UserProfile.SuperAdministrator ||
+                 user.UserProfile == Core.Db.UserProfile.Administrator);
+        }
+
+        private static bool IsAuthorizedForWorkflow(Core.Db.User user, Core.Workflow wf)
+        {
+            if (user == null || wf == null)
+            {
+                return false;
+            }
+            if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
+            {
+                return true;
+            }
+            if (user.UserProfile == Core.Db.UserProfile.Administrator)
+            {
+                return WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), wf.DbId);
+            }
+            return false;
+        }
+
+        private static bool IsPathUnderDirectory(string path, string rootDir)
+        {
+            if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(rootDir))
+            {
+                return false;
+            }
+            var fullPath = Path.GetFullPath(path);
+            var fullRoot = Path.GetFullPath(rootDir)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return fullPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>
         /// Returns a JSON message confirming the service is running.
         /// </summary>
@@ -197,10 +241,8 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(resBytes, 0, resBytes.Length)
                 };
-
             });
         }
-
 
         /// <summary>
         /// Login with username and password. Returns a JWT token if successful.
@@ -254,7 +296,6 @@ namespace Wexflow.Server
 
                 AuthRateLimiter.RecordFailedLogin(username, clientIp);
                 return Nancy.HttpStatusCode.Unauthorized;
-
             });
         }
 
@@ -267,10 +308,8 @@ namespace Wexflow.Server
             {
                 var https = bool.TryParse(ConfigurationManager.AppSettings["HTTPS"], out var httpsRes) && httpsRes;
 
-                // Create a response
                 var response = Response.AsJson(new { logged_out = true });
 
-                // Overwrite the cookie with an expired one
                 var expiredCookie = new NancyCookie(
                     JwtHelper.AuthCookieName,
                     string.Empty,
@@ -294,9 +333,9 @@ namespace Wexflow.Server
             Post(GetPattern("validate-token"), args =>
             {
                 var username = Request.Query["u"].ToString();
-                var identity = Context.CurrentUser.Identity;
+                var identity = Context.CurrentUser?.Identity;
 
-                if (identity.IsAuthenticated == true && string.Equals(identity.Name, username, StringComparison.OrdinalIgnoreCase))
+                if (identity != null && identity.IsAuthenticated && string.Equals(identity.Name, username, StringComparison.OrdinalIgnoreCase))
                 {
                     return Response.AsJson(new { valid = true });
                 }
@@ -315,9 +354,9 @@ namespace Wexflow.Server
             Post(GetPattern("validate-user"), args =>
             {
                 var username = Request.Query["username"].ToString();
-                var identity = Context.CurrentUser.Identity;
+                var identity = Context.CurrentUser?.Identity;
 
-                if (identity.IsAuthenticated == true && string.Equals(identity.Name, username, StringComparison.OrdinalIgnoreCase))
+                if (identity != null && identity.IsAuthenticated && string.Equals(identity.Name, username, StringComparison.OrdinalIgnoreCase))
                 {
                     var user = WexflowServer.WexflowEngine.GetUser(username);
                     var dateTimeFormat = WexflowServer.Config["DateTimeFormat"];
@@ -328,7 +367,6 @@ namespace Wexflow.Server
                         {
                             Id = user.GetDbId(),
                             Username = user.Username,
-                            Password = user.Password,
                             UserProfile = (UserProfile)(int)user.UserProfile,
                             Email = user.Email,
                             CreatedOn = user.CreatedOn.ToString(dateTimeFormat),
@@ -347,7 +385,6 @@ namespace Wexflow.Server
                 }
 
                 return Nancy.HttpStatusCode.Unauthorized;
-
             });
         }
 
@@ -358,16 +395,64 @@ namespace Wexflow.Server
         {
             Post(GetPattern("verify-password"), args =>
             {
-                string username = Request.Query["username"].ToString();
-                string password = Request.Query["p"].ToString();
+                var caller = GetAuthenticatedUser(Context);
+                if (caller == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
+
+                var json = RequestStream.FromStream(Request.Body).AsString();
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    return Nancy.HttpStatusCode.BadRequest;
+                }
+
+                JObject o;
+                try
+                {
+                    o = JObject.Parse(json);
+                }
+                catch (JsonReaderException)
+                {
+                    return Nancy.HttpStatusCode.BadRequest;
+                }
+
+                var username = o.Value<string>("username");
+                var password = o.Value<string>("password");
+
+                if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+                {
+                    return Nancy.HttpStatusCode.BadRequest;
+                }
+
+                var isSelf = string.Equals(caller.Username, username, StringComparison.OrdinalIgnoreCase);
+                if (!isSelf && !IsAdmin(caller))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
+
+                var clientIp = AuthRateLimiter.GetClientIp(Request);
+                if (AuthRateLimiter.IsLoginBlocked(username, clientIp, out var retryAfterSeconds))
+                {
+                    return Response.AsJson(false, (Nancy.HttpStatusCode)429)
+                        .WithHeader("Retry-After", retryAfterSeconds.ToString(CultureInfo.InvariantCulture));
+                }
 
                 var user = WexflowServer.WexflowEngine.GetUser(username);
-
                 var res = false;
 
                 if (user != null)
                 {
                     res = Db.VerifyPassword(password, user.Password);
+                }
+
+                if (res)
+                {
+                    AuthRateLimiter.ResetLoginAttempts(username, clientIp);
+                }
+                else
+                {
+                    AuthRateLimiter.RecordFailedLogin(username, clientIp);
                 }
 
                 var resStr = JsonConvert.SerializeObject(res);
@@ -388,13 +473,14 @@ namespace Wexflow.Server
         {
             Get(GetPattern("search"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 string keywordToUpper = Request.Query["s"].ToString().ToUpper();
-
                 var workflows = Array.Empty<WorkflowInfo>();
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
 
                 if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
                 {
@@ -439,7 +525,6 @@ namespace Wexflow.Server
                                             .ToArray();
                 }
 
-
                 var workflowsStr = JsonConvert.SerializeObject(workflows);
                 var workflowsBytes = Encoding.UTF8.GetBytes(workflowsStr);
 
@@ -458,13 +543,14 @@ namespace Wexflow.Server
         {
             Get(GetPattern("search-approval-workflows"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 string keywordToUpper = Request.Query["s"].ToString().ToUpper();
-
                 var workflows = Array.Empty<WorkflowInfo>();
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
 
                 if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
                 {
@@ -510,7 +596,6 @@ namespace Wexflow.Server
                                             .ToArray();
                 }
 
-
                 var workflowsStr = JsonConvert.SerializeObject(workflows);
                 var workflowsBytes = Encoding.UTF8.GetBytes(workflowsStr);
 
@@ -529,13 +614,22 @@ namespace Wexflow.Server
         {
             Get(GetPattern("workflow"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
-                dynamic id = int.Parse(Request.Query["w"].ToString());
+                int id = int.Parse(Request.Query["w"].ToString());
 
                 Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow(id);
                 if (wf != null)
                 {
+                    if (!IsAuthorizedForWorkflow(user, wf))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
                     var workflow = new WorkflowInfo(wf.DbId, wf.Id, wf.InstanceId, wf.Name, wf.FilePath, (LaunchType)wf.LaunchType, wf.IsEnabled, wf.IsApproval, wf.EnableParallelJobs, wf.IsWaitingForApproval, wf.Description,
                         wf.IsRunning, wf.IsPaused, wf.Period.ToString(@"dd\.hh\:mm\:ss"), wf.CronExpression,
                         wf.IsExecutionGraphEmpty
@@ -546,36 +640,14 @@ namespace Wexflow.Server
                         , wf.JobStatus
                         );
 
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
+                    var workflowStr = JsonConvert.SerializeObject(workflow);
+                    var workflowBytes = Encoding.UTF8.GetBytes(workflowStr);
 
-
-                    if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
+                    return new Response
                     {
-                        var workflowStr = JsonConvert.SerializeObject(workflow);
-                        var workflowBytes = Encoding.UTF8.GetBytes(workflowStr);
-
-                        return new Response
-                        {
-                            ContentType = "application/json",
-                            Contents = s => s.Write(workflowBytes, 0, workflowBytes.Length)
-                        };
-                    }
-                    else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                    {
-                        var check = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), wf.DbId);
-                        if (check)
-                        {
-                            var workflowStr = JsonConvert.SerializeObject(workflow);
-                            var workflowBytes = Encoding.UTF8.GetBytes(workflowStr);
-
-                            return new Response
-                            {
-                                ContentType = "application/json",
-                                Contents = s => s.Write(workflowBytes, 0, workflowBytes.Length)
-                            };
-                        }
-                    }
-
+                        ContentType = "application/json",
+                        Contents = s => s.Write(workflowBytes, 0, workflowBytes.Length)
+                    };
                 }
 
                 return new Response
@@ -592,14 +664,23 @@ namespace Wexflow.Server
         {
             Get(GetPattern("job"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
-                dynamic id = int.Parse(Request.Query["w"].ToString());
-                dynamic jobId = Request.Query["i"].ToString();
+                int id = int.Parse(Request.Query["w"].ToString());
+                string jobId = Request.Query["i"].ToString();
 
                 Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow(id);
                 if (wf != null)
                 {
+                    if (!IsAuthorizedForWorkflow(user, wf))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
                     if (jobId != wf.InstanceId.ToString())
                     {
                         wf = wf.Jobs.Where(j => j.Key.ToString() == jobId).Select(j => j.Value).FirstOrDefault();
@@ -617,36 +698,14 @@ namespace Wexflow.Server
                             , wf.JobStatus
                             );
 
-                        var user = WexflowServer.WexflowEngine.GetUser(username);
+                        var workflowStr = JsonConvert.SerializeObject(workflow);
+                        var workflowBytes = Encoding.UTF8.GetBytes(workflowStr);
 
-
-                        if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
+                        return new Response
                         {
-                            var workflowStr = JsonConvert.SerializeObject(workflow);
-                            var workflowBytes = Encoding.UTF8.GetBytes(workflowStr);
-
-                            return new Response
-                            {
-                                ContentType = "application/json",
-                                Contents = s => s.Write(workflowBytes, 0, workflowBytes.Length)
-                            };
-                        }
-                        else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                        {
-                            var check = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), wf.DbId);
-                            if (check)
-                            {
-                                var workflowStr = JsonConvert.SerializeObject(workflow);
-                                var workflowBytes = Encoding.UTF8.GetBytes(workflowStr);
-
-                                return new Response
-                                {
-                                    ContentType = "application/json",
-                                    Contents = s => s.Write(workflowBytes, 0, workflowBytes.Length)
-                                };
-                            }
-                        }
-
+                            ContentType = "application/json",
+                            Contents = s => s.Write(workflowBytes, 0, workflowBytes.Length)
+                        };
                     }
                 }
 
@@ -658,19 +717,28 @@ namespace Wexflow.Server
         }
 
         /// <summary>
-        /// Returns a jobs from a workflow id.
+        /// Returns jobs from a workflow id.
         /// </summary>
         private void GetJobs()
         {
             Get(GetPattern("jobs"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
-                dynamic id = int.Parse(Request.Query["w"].ToString());
+                int id = int.Parse(Request.Query["w"].ToString());
 
                 Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow(id);
                 if (wf != null)
                 {
+                    if (!IsAuthorizedForWorkflow(user, wf))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
                     var jobs = wf.Jobs.Select(j => j.Value).Select(
                         w => new WorkflowInfo(w.DbId, w.Id, w.InstanceId, w.Name, w.FilePath, (LaunchType)w.LaunchType, w.IsEnabled, w.IsApproval, w.EnableParallelJobs, w.IsWaitingForApproval, w.Description,
                             w.IsRunning, w.IsPaused, w.Period.ToString(@"dd\.hh\:mm\:ss"), w.CronExpression,
@@ -682,36 +750,14 @@ namespace Wexflow.Server
                             , wf.JobStatus
                             ));
 
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
+                    var jobsStr = JsonConvert.SerializeObject(jobs);
+                    var jobsBytes = Encoding.UTF8.GetBytes(jobsStr);
 
-
-                    if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
+                    return new Response
                     {
-                        var jobsStr = JsonConvert.SerializeObject(jobs);
-                        var jobsBytes = Encoding.UTF8.GetBytes(jobsStr);
-
-                        return new Response
-                        {
-                            ContentType = "application/json",
-                            Contents = s => s.Write(jobsBytes, 0, jobsBytes.Length)
-                        };
-                    }
-                    else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                    {
-                        var check = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), wf.DbId);
-                        if (check)
-                        {
-                            var jobsStr = JsonConvert.SerializeObject(jobs);
-                            var jobsBytes = Encoding.UTF8.GetBytes(jobsStr);
-
-                            return new Response
-                            {
-                                ContentType = "application/json",
-                                Contents = s => s.Write(jobsBytes, 0, jobsBytes.Length)
-                            };
-                        }
-                    }
-
+                        ContentType = "application/json",
+                        Contents = s => s.Write(jobsBytes, 0, jobsBytes.Length)
+                    };
                 }
 
                 var emptyJobsStr = JsonConvert.SerializeObject(Array.Empty<WorkflowInfo>());
@@ -732,53 +778,28 @@ namespace Wexflow.Server
         {
             Post(GetPattern("start"), async args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
-                int workflowId = int.Parse(Request.Query["w"].ToString());
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
-                var authorized = false;
-
-                if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
-                {
-                    var instanceId = await WexflowServer.WexflowEngine.StartWorkflowAsync(username, workflowId);
-
-                    var resStr = JsonConvert.SerializeObject(instanceId.ToString());
-                    var resBytes = Encoding.UTF8.GetBytes(resStr);
-
-                    return new Response
-                    {
-                        ContentType = "application/json",
-                        Contents = s => s.Write(resBytes, 0, resBytes.Length)
-                    };
-                }
-                else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                {
-                    var workflowDbId = WexflowServer.WexflowEngine.Workflows.First(w => w.Id == workflowId).DbId;
-                    authorized = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), workflowDbId);
-                    if (authorized)
-                    {
-                        var instanceId = await WexflowServer.WexflowEngine.StartWorkflowAsync(username, workflowId);
-
-                        var resStr = JsonConvert.SerializeObject(instanceId.ToString());
-                        var resBytes = Encoding.UTF8.GetBytes(resStr);
-
-                        return new Response
-                        {
-                            ContentType = "application/json",
-                            Contents = s => s.Write(resBytes, 0, resBytes.Length)
-                        };
-                    }
-                }
-
-                if (!authorized)
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
                 {
                     return Nancy.HttpStatusCode.Unauthorized;
                 }
 
+                int workflowId = int.Parse(Request.Query["w"].ToString());
+                var workflow = WexflowServer.WexflowEngine.GetWorkflow(workflowId);
+                if (workflow == null || !IsAuthorizedForWorkflow(user, workflow))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
+
+                var instanceId = await WexflowServer.WexflowEngine.StartWorkflowAsync(user.Username, workflowId);
+
+                var resStr = JsonConvert.SerializeObject(instanceId.ToString());
+                var resBytes = Encoding.UTF8.GetBytes(resStr);
+
                 return new Response
                 {
-                    ContentType = "application/json"
+                    ContentType = "application/json",
+                    Contents = s => s.Write(resBytes, 0, resBytes.Length)
                 };
             });
         }
@@ -790,7 +811,11 @@ namespace Wexflow.Server
         {
             Post(GetPattern("start-with-variables"), async args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 var json = RequestStream.FromStream(Request.Body).AsString();
 
@@ -799,56 +824,29 @@ namespace Wexflow.Server
                 var variables = o.Value<JArray>("Variables");
 
                 var restVariables = new List<Core.Variable>();
-                foreach (var variable in variables)
+                if (variables != null)
                 {
-                    restVariables.Add(new Core.Variable { Key = variable.Value<string>("Name"), Value = variable.Value<string>("Value") });
-                }
-
-                var workflow = WexflowServer.WexflowEngine.Workflows.First(w => w.Id == workflowId);
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
-                var authorized = false;
-
-                if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
-                {
-                    var instanceId = await WexflowServer.WexflowEngine.StartWorkflowAsync(username, workflowId, restVariables);
-
-                    var resStr = JsonConvert.SerializeObject(instanceId.ToString());
-                    var resBytes = Encoding.UTF8.GetBytes(resStr);
-
-                    return new Response
+                    foreach (var variable in variables)
                     {
-                        ContentType = "application/json",
-                        Contents = s => s.Write(resBytes, 0, resBytes.Length)
-                    };
-                }
-                else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                {
-                    var workflowDbId = workflow.DbId;
-                    authorized = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), workflowDbId);
-                    if (authorized)
-                    {
-                        var instanceId = await WexflowServer.WexflowEngine.StartWorkflowAsync(username, workflowId, restVariables);
-
-                        var resStr = JsonConvert.SerializeObject(instanceId.ToString());
-                        var resBytes = Encoding.UTF8.GetBytes(resStr);
-
-                        return new Response
-                        {
-                            ContentType = "application/json",
-                            Contents = s => s.Write(resBytes, 0, resBytes.Length)
-                        };
+                        restVariables.Add(new Core.Variable { Key = variable.Value<string>("Name"), Value = variable.Value<string>("Value") });
                     }
                 }
 
-                if (!authorized)
+                var workflow = WexflowServer.WexflowEngine.GetWorkflow(workflowId);
+                if (workflow == null || !IsAuthorizedForWorkflow(user, workflow))
                 {
                     return Nancy.HttpStatusCode.Unauthorized;
                 }
 
+                var instanceId = await WexflowServer.WexflowEngine.StartWorkflowAsync(user.Username, workflowId, restVariables);
+
+                var resStr = JsonConvert.SerializeObject(instanceId.ToString());
+                var resBytes = Encoding.UTF8.GetBytes(resStr);
+
                 return new Response
                 {
-                    ContentType = "application/json"
+                    ContentType = "application/json",
+                    Contents = s => s.Write(resBytes, 0, resBytes.Length)
                 };
             });
         }
@@ -860,35 +858,22 @@ namespace Wexflow.Server
         {
             Post(GetPattern("stop"), args =>
             {
-                var res = false;
-
-                var username = Context.CurrentUser.Identity.Name;
-
-                int workflowId = int.Parse(Request.Query["w"].ToString());
-                dynamic instanceId = Guid.Parse(Request.Query["i"].ToString());
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
-                var authorized = false;
-
-                if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
-                {
-                    res = WexflowServer.WexflowEngine.StopWorkflow(workflowId, instanceId, username);
-                    authorized = true;
-                }
-                else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                {
-                    var workflowDbId = WexflowServer.WexflowEngine.Workflows.First(w => w.Id == workflowId).DbId;
-                    authorized = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), workflowDbId);
-                    if (authorized)
-                    {
-                        res = WexflowServer.WexflowEngine.StopWorkflow(workflowId, instanceId, username);
-                    }
-                }
-
-                if (!authorized)
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
                 {
                     return Nancy.HttpStatusCode.Unauthorized;
                 }
+
+                int workflowId = int.Parse(Request.Query["w"].ToString());
+                Guid instanceId = Guid.Parse(Request.Query["i"].ToString());
+
+                var workflow = WexflowServer.WexflowEngine.GetWorkflow(workflowId);
+                if (workflow == null || !IsAuthorizedForWorkflow(user, workflow))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
+
+                var res = WexflowServer.WexflowEngine.StopWorkflow(workflowId, instanceId, user.Username);
 
                 var resStr = JsonConvert.SerializeObject(res);
                 var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -908,35 +893,22 @@ namespace Wexflow.Server
         {
             Post(GetPattern("suspend"), args =>
             {
-                var res = false;
-
-                var username = Context.CurrentUser.Identity.Name;
-
-                dynamic workflowId = int.Parse(Request.Query["w"].ToString());
-                dynamic instanceId = Guid.Parse(Request.Query["i"].ToString());
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
-                var authorized = false;
-
-                if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
-                {
-                    res = WexflowServer.WexflowEngine.SuspendWorkflow(workflowId, instanceId);
-                    authorized = true;
-                }
-                else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                {
-                    var workflowDbId = WexflowServer.WexflowEngine.Workflows.First(w => w.Id == workflowId).DbId;
-                    authorized = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), workflowDbId);
-                    if (authorized)
-                    {
-                        res = WexflowServer.WexflowEngine.SuspendWorkflow(workflowId, instanceId);
-                    }
-                }
-
-                if (!authorized)
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
                 {
                     return Nancy.HttpStatusCode.Unauthorized;
                 }
+
+                int workflowId = int.Parse(Request.Query["w"].ToString());
+                Guid instanceId = Guid.Parse(Request.Query["i"].ToString());
+
+                var workflow = WexflowServer.WexflowEngine.GetWorkflow(workflowId);
+                if (workflow == null || !IsAuthorizedForWorkflow(user, workflow))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
+
+                var res = WexflowServer.WexflowEngine.SuspendWorkflow(workflowId, instanceId);
 
                 var resStr = JsonConvert.SerializeObject(res);
                 var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -956,34 +928,22 @@ namespace Wexflow.Server
         {
             Post(GetPattern("resume"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
-                int workflowId = int.Parse(Request.Query["w"].ToString());
-                dynamic instanceId = Guid.Parse(Request.Query["i"].ToString());
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
-                var authorized = false;
-
-                if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
-                {
-                    WexflowServer.WexflowEngine.ResumeWorkflow(workflowId, instanceId);
-                    authorized = true;
-                }
-                else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                {
-                    var workflowDbId = WexflowServer.WexflowEngine.Workflows.First(w => w.Id == workflowId).DbId;
-                    authorized = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), workflowDbId);
-                    if (authorized)
-                    {
-                        WexflowServer.WexflowEngine.ResumeWorkflow(workflowId, instanceId);
-                    }
-                }
-
-                if (!authorized)
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
                 {
                     return Nancy.HttpStatusCode.Unauthorized;
                 }
 
+                int workflowId = int.Parse(Request.Query["w"].ToString());
+                Guid instanceId = Guid.Parse(Request.Query["i"].ToString());
+
+                var workflow = WexflowServer.WexflowEngine.GetWorkflow(workflowId);
+                if (workflow == null || !IsAuthorizedForWorkflow(user, workflow))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
+
+                WexflowServer.WexflowEngine.ResumeWorkflow(workflowId, instanceId);
 
                 return new Response
                 {
@@ -999,35 +959,22 @@ namespace Wexflow.Server
         {
             Post(GetPattern("approve"), args =>
             {
-                var res = false;
-
-                var username = Context.CurrentUser.Identity.Name;
-
-                int workflowId = int.Parse(Request.Query["w"].ToString());
-                dynamic instanceId = Guid.Parse(Request.Query["i"].ToString());
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
-                var authorized = false;
-
-                if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
-                {
-                    res = WexflowServer.WexflowEngine.ApproveWorkflow(workflowId, instanceId, username);
-                    authorized = true;
-                }
-                else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                {
-                    var workflowDbId = WexflowServer.WexflowEngine.Workflows.First(w => w.Id == workflowId).DbId;
-                    authorized = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), workflowDbId);
-                    if (authorized)
-                    {
-                        res = WexflowServer.WexflowEngine.ApproveWorkflow(workflowId, instanceId, username);
-                    }
-                }
-
-                if (!authorized)
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
                 {
                     return Nancy.HttpStatusCode.Unauthorized;
                 }
+
+                int workflowId = int.Parse(Request.Query["w"].ToString());
+                Guid instanceId = Guid.Parse(Request.Query["i"].ToString());
+
+                var workflow = WexflowServer.WexflowEngine.GetWorkflow(workflowId);
+                if (workflow == null || !IsAuthorizedForWorkflow(user, workflow))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
+
+                var res = WexflowServer.WexflowEngine.ApproveWorkflow(workflowId, instanceId, user.Username);
 
                 var resStr = JsonConvert.SerializeObject(res);
                 var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -1047,36 +994,22 @@ namespace Wexflow.Server
         {
             Post(GetPattern("reject"), args =>
             {
-                var res = false;
-
-                var username = Context.CurrentUser.Identity.Name;
-
-                int workflowId = int.Parse(Request.Query["w"].ToString());
-                dynamic instanceId = Guid.Parse(Request.Query["i"].ToString());
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
-                var authorized = false;
-
-                if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
-                {
-                    res = WexflowServer.WexflowEngine.RejectWorkflow(workflowId, instanceId, username);
-                    authorized = true;
-                }
-                else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                {
-                    var workflowDbId = WexflowServer.WexflowEngine.Workflows.First(w => w.Id == workflowId).DbId;
-                    authorized = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), workflowDbId);
-                    if (authorized)
-                    {
-                        res = WexflowServer.WexflowEngine.RejectWorkflow(workflowId, instanceId, username);
-                    }
-                }
-
-                if (!authorized)
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
                 {
                     return Nancy.HttpStatusCode.Unauthorized;
                 }
 
+                int workflowId = int.Parse(Request.Query["w"].ToString());
+                Guid instanceId = Guid.Parse(Request.Query["i"].ToString());
+
+                var workflow = WexflowServer.WexflowEngine.GetWorkflow(workflowId);
+                if (workflow == null || !IsAuthorizedForWorkflow(user, workflow))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
+
+                var res = WexflowServer.WexflowEngine.RejectWorkflow(workflowId, instanceId, user.Username);
 
                 var resStr = JsonConvert.SerializeObject(res);
                 var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -1096,12 +1029,20 @@ namespace Wexflow.Server
         {
             Get(GetPattern("tasks/{id}"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 var wf = WexflowServer.WexflowEngine.GetWorkflow((int)args.id);
                 if (wf != null)
                 {
+                    if (!IsAuthorizedForWorkflow(user, wf))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
                     IList<TaskInfo> taskInfos = new List<TaskInfo>();
 
                     foreach (var task in wf.Tasks)
@@ -1137,7 +1078,6 @@ namespace Wexflow.Server
                     };
                 }
 
-
                 return new Response
                 {
                     ContentType = "application/json"
@@ -1152,7 +1092,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("workflow-id"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 var workflowId = 0;
 
@@ -1188,33 +1132,20 @@ namespace Wexflow.Server
         {
             Get(GetPattern("xml/{id}"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-                var user = WexflowServer.WexflowEngine.GetUser(username);
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
-                Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow(args.id);
+                Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow((int)args.id);
                 if (wf != null)
                 {
-                    var authorized = false;
-
-                    if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
-                    {
-                        authorized = true;
-                    }
-                    else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                    {
-                        authorized = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), wf.DbId);
-                    }
-                    else if (user.UserProfile == Core.Db.UserProfile.Restricted)
-                    {
-                        authorized = false;
-                    }
-
-                    if (!authorized)
+                    if (!IsAuthorizedForWorkflow(user, wf))
                     {
                         return Nancy.HttpStatusCode.Unauthorized;
                     }
 
-                    //var xmlStr = JsonConvert.SerializeObject(wf.XDoc.ToString());
                     var xmlStr = JsonConvert.SerializeObject(wf.Xml);
                     var xmlBytes = Encoding.UTF8.GetBytes(xmlStr);
 
@@ -1224,7 +1155,6 @@ namespace Wexflow.Server
                         Contents = s => s.Write(xmlBytes, 0, xmlBytes.Length)
                     };
                 }
-
 
                 return new Response
                 {
@@ -1240,28 +1170,16 @@ namespace Wexflow.Server
         {
             Get(GetPattern("json/{id}"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-                var user = WexflowServer.WexflowEngine.GetUser(username);
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
-                Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow(args.id);
+                Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow((int)args.id);
                 if (wf != null)
                 {
-                    var authorized = false;
-
-                    if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
-                    {
-                        authorized = true;
-                    }
-                    else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                    {
-                        authorized = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), wf.DbId);
-                    }
-                    else if (user.UserProfile == Core.Db.UserProfile.Restricted)
-                    {
-                        authorized = false;
-                    }
-
-                    if (!authorized)
+                    if (!IsAuthorizedForWorkflow(user, wf))
                     {
                         return Nancy.HttpStatusCode.Unauthorized;
                     }
@@ -1323,7 +1241,6 @@ namespace Wexflow.Server
                     };
                 }
 
-
                 return new Response
                 {
                     ContentType = "application/json"
@@ -1338,8 +1255,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("task-names"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 TaskName[] taskNames;
                 try
@@ -1361,23 +1281,23 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(taskNamesBytes, 0, taskNamesBytes.Length)
                 };
-
-
-
             });
         }
 
         /// <summary>
-        /// Returns task names.
+        /// Searches for task names.
         /// </summary>
         private void SearchTaskNames()
         {
             Get(GetPattern("search-task-names"), args =>
             {
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
+
                 string keywordToUpper = Request.Query["s"].ToString().ToUpper();
-
-                var username = Context.CurrentUser.Identity.Name;
-
 
                 TaskName[] taskNames;
                 try
@@ -1402,7 +1322,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(taskNamesBytes, 0, taskNamesBytes.Length)
                 };
-
             });
         }
 
@@ -1413,8 +1332,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("settings/{taskName}"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 TaskSetting[] taskSettings;
                 try
@@ -1437,7 +1359,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(taskSettingsBytes, 0, taskSettingsBytes.Length)
                 };
-
             });
         }
 
@@ -1450,11 +1371,13 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var username = Context.CurrentUser.Identity.Name;
-
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
                     var json = RequestStream.FromStream(Request.Body).AsString();
-
                     var task = JObject.Parse(json);
 
                     var taskId = (int)task.SelectToken("Id");
@@ -1478,11 +1401,6 @@ namespace Wexflow.Server
                         var xsetting = new XElement("Setting"
                             , new XAttribute("name", settingName)
                         );
-
-                        if (!string.IsNullOrEmpty(settingValue))
-                        {
-                            xsetting.SetAttributeValue("value", settingValue);
-                        }
 
                         if (settingName == "selectFiles" || settingName == "selectAttachments")
                         {
@@ -1516,7 +1434,6 @@ namespace Wexflow.Server
                         ContentType = "application/json",
                         Contents = s => s.Write(xtaskXmlBytes, 0, xtaskXmlBytes.Length)
                     };
-
                 }
                 catch (Exception e)
                 {
@@ -1536,7 +1453,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("is-workflow-id-valid/{id}"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 dynamic workflowId = args.id;
                 foreach (var workflow in WexflowServer.WexflowEngine.Workflows)
@@ -1562,7 +1483,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(trueBytes, 0, trueBytes.Length)
                 };
-
             });
         }
 
@@ -1573,8 +1493,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("is-cron-expression-valid"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 string expression = Request.Query["e"].ToString();
                 var res = WexflowEngine.IsCronExpressionValid(expression);
@@ -1586,7 +1509,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(resBytes, 0, resBytes.Length)
                 };
-
             });
         }
 
@@ -1597,8 +1519,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("is-period-valid/{period}"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 dynamic res = TimeSpan.TryParse(args.period.ToString(), out TimeSpan _);
                 dynamic resStr = JsonConvert.SerializeObject(res);
@@ -1609,7 +1534,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(resBytes, 0, resBytes.Length)
                 };
-
             });
         }
 
@@ -1622,8 +1546,11 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var username = Context.CurrentUser.Identity.Name;
-
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
                     var json = RequestStream.FromStream(Request.Body).AsString();
                     var o = JObject.Parse(json);
@@ -1652,7 +1579,6 @@ namespace Wexflow.Server
                         ContentType = "application/json",
                         Contents = s => s.Write(resBytes, 0, resBytes.Length)
                     };
-
                 }
                 catch (Exception e)
                 {
@@ -1679,7 +1605,11 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var username = Context.CurrentUser.Identity.Name;
+                    var user = GetAuthenticatedUser(Context);
+                    if (user == null)
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
                     var json = RequestStream.FromStream(Request.Body).AsString();
                     var res = false;
@@ -1717,8 +1647,6 @@ namespace Wexflow.Server
                         };
                     }
 
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-
                     if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
                     {
                         var id = await WexflowServer.WexflowEngine.SaveWorkflow(user.GetDbId(), user.UserProfile, xml, true);
@@ -1730,8 +1658,7 @@ namespace Wexflow.Server
 
                         if (workflow != null)
                         {
-                            var workflowDbId = workflow.DbId;
-                            var check = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), workflowDbId);
+                            var check = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), workflow.DbId);
                             if (check)
                             {
                                 var id = await WexflowServer.WexflowEngine.SaveWorkflow(user.GetDbId(), user.UserProfile, xml, true);
@@ -1745,18 +1672,18 @@ namespace Wexflow.Server
                         }
                     }
 
-
                     if (WexflowServer.WexflowEngine.EnableWorkflowsHotFolder)
                     {
                         if (res)
                         {
-                            if (string.IsNullOrEmpty(path))
+                            var workflowsFolder = WexflowServer.WexflowEngine.WorkflowsFolder;
+                            if (string.IsNullOrEmpty(path) || !IsPathUnderDirectory(path, workflowsFolder))
                             {
-                                path = Path.Combine(WexflowServer.WexflowEngine.WorkflowsFolder, $"Workflow_{workflowId}.xml");
+                                path = Path.Combine(workflowsFolder, $"Workflow_{workflowId}.xml");
                                 WexflowServer.WexflowEngine.GetWorkflow(workflowId).FilePath = path;
                             }
                             var xdoc = XDocument.Parse(xml);
-                            xdoc.Save(path);
+                            xdoc.Save(Path.GetFullPath(path));
                         }
                     }
                     else
@@ -1789,37 +1716,6 @@ namespace Wexflow.Server
                 }
             });
         }
-
-        /*
-                private Core.Workflow GetWorkflowRecursive(int workflowId)
-                {
-                    var wf = WexflowServer.WexflowEngine.GetWorkflow(workflowId);
-                    if (wf != null)
-                    {
-                        return wf;
-                    }
-                    else
-                    {
-                        Thread.Sleep(500);
-                        return GetWorkflowRecursive(workflowId);
-                    }
-                }
-        */
-
-        /*
-                private string CleanupXml(string xml)
-                {
-                    var trimChars = new char[] { '\r', '\n', '"', '\'' };
-                    return xml
-                        .TrimStart(trimChars)
-                        .TrimEnd(trimChars)
-                        .Replace("\\r", string.Empty)
-                        .Replace("\\n", string.Empty)
-                        .Replace("\\t", string.Empty)
-                        .Replace("\\\"", "\"")
-                        .Replace("\\\\", "\\");
-                }
-        */
 
         private string DecodeBase64(string str)
         {
@@ -1872,7 +1768,7 @@ namespace Wexflow.Server
                         xelse.Add(JsonNodeToXmlNode(elseNode));
                     }
 
-                    if (elseNodes.Count > 0) // Fix
+                    if (elseNodes.Count > 0)
                     {
                         xif.Add(xelse);
                     }
@@ -1961,7 +1857,6 @@ namespace Wexflow.Server
                     }
                 }
 
-                // OnSuccess
                 var onSuccess = eg.SelectToken("OnSuccess");
                 if (onSuccess != null && onSuccess.Any())
                 {
@@ -1974,7 +1869,6 @@ namespace Wexflow.Server
                     xeg.Add(xEvent);
                 }
 
-                // OnWarning
                 var onWarning = eg.SelectToken("OnWarning");
                 if (onWarning != null && onWarning.Any())
                 {
@@ -1987,7 +1881,6 @@ namespace Wexflow.Server
                     xeg.Add(xEvent);
                 }
 
-                // OnError
                 var onError = eg.SelectToken("OnError");
                 if (onError != null && onError.Any())
                 {
@@ -2000,7 +1893,6 @@ namespace Wexflow.Server
                     xeg.Add(xEvent);
                 }
 
-                // OnRejected
                 var onRejected = eg.SelectToken("OnRejected");
                 if (onRejected != null && onRejected.Any())
                 {
@@ -2051,7 +1943,6 @@ namespace Wexflow.Server
                 var retryCount = (int)wi.SelectToken("RetryCount");
                 var retryTimeout = (int)wi.SelectToken("RetryTimeout");
 
-                // Local variables
                 var xLocalVariables = new XElement(Xn + "LocalVariables");
                 var variables = wi.SelectToken("LocalVariables");
                 if (variables != null)
@@ -2070,7 +1961,6 @@ namespace Wexflow.Server
                     }
                 }
 
-                // tasks
                 var xtasks = new XElement(Xn + "Tasks");
                 var tasks = o.SelectToken("Tasks");
                 foreach (var task in tasks)
@@ -2096,11 +1986,6 @@ namespace Wexflow.Server
                         var xsetting = new XElement(Xn + "Setting"
                             , new XAttribute("name", settingName)
                         );
-
-                        if (!string.IsNullOrEmpty(settingValue))
-                        {
-                            xsetting.SetAttributeValue("value", settingValue);
-                        }
 
                         if (settingName == "selectFiles" || settingName == "selectAttachments")
                         {
@@ -2131,7 +2016,6 @@ namespace Wexflow.Server
                     xtasks.Add(xtask);
                 }
 
-                // root
                 var xwf = new XElement(Xn + "Workflow"
                     , new XAttribute("id", workflowId)
                     , new XAttribute("name", workflowName)
@@ -2155,7 +2039,6 @@ namespace Wexflow.Server
                         , new XElement(Xn + "Setting"
                             , new XAttribute("name", "retryTimeout")
                             , new XAttribute("value", retryTimeout))
-
                     )
                     , xLocalVariables
                     , xtasks
@@ -2179,7 +2062,6 @@ namespace Wexflow.Server
                         );
                 }
 
-                // Execution graph
                 var eg = o.SelectToken("ExecutionGraph");
                 var xeg = GetExecutionGraph(eg);
                 if (xeg != null)
@@ -2197,13 +2079,14 @@ namespace Wexflow.Server
 
                 if (WexflowServer.WexflowEngine.EnableWorkflowsHotFolder)
                 {
+                    var workflowsFolder = WexflowServer.WexflowEngine.WorkflowsFolder;
                     path = (string)wi.SelectToken("FilePath");
-                    if (string.IsNullOrEmpty(path))
+                    if (string.IsNullOrEmpty(path) || !IsPathUnderDirectory(path, workflowsFolder))
                     {
-                        path = Path.Combine(WexflowServer.WexflowEngine.WorkflowsFolder, $"Workflow_{workflowId}.xml");
+                        path = Path.Combine(workflowsFolder, $"Workflow_{workflowId}.xml");
                         WexflowServer.WexflowEngine.GetWorkflow(workflowId).FilePath = path;
                     }
-                    xdoc.Save(path);
+                    xdoc.Save(Path.GetFullPath(path));
                 }
                 else
                 {
@@ -2297,13 +2180,6 @@ namespace Wexflow.Server
                                     new XAttribute("value", workflowPeriod.ToString())));
                         }
                     }
-                    //else
-                    //{
-                    //    if (xwfPeriod != null)
-                    //    {
-                    //        xwfPeriod.Remove();
-                    //    }
-                    //}
 
                     var xwfCronExpression = xdoc.Root.XPathSelectElement(
                         "wf:Settings/wf:Setting[@name='cronExpression']",
@@ -2329,13 +2205,6 @@ namespace Wexflow.Server
                             xwfCronExpression.Attribute("value").Value = cronExpression ?? string.Empty;
                         }
                     }
-                    //else
-                    //{
-                    //    if(xwfCronExpression != null)
-                    //    {
-                    //        xwfCronExpression.Remove();
-                    //    }
-                    //}
 
                     var xwfRetryCount = xdoc.Root.XPathSelectElement("wf:Settings/wf:Setting[@name='retryCount']",
                         wf.XmlNamespaceManager);
@@ -2363,7 +2232,6 @@ namespace Wexflow.Server
                                 new XAttribute("value", retryTimeout)));
                     }
 
-                    // Local variables
                     var xLocalVariables = xdoc.Root.Element(wf.XNamespaceWf + "LocalVariables");
                     if (xLocalVariables != null)
                     {
@@ -2451,7 +2319,6 @@ namespace Wexflow.Server
                         xtasks.Add(xtask);
                     }
 
-                    // ExecutionGraph
                     var xExecutionGraph = xdoc.Root.XPathSelectElement(
                         "wf:ExecutionGraph",
                         wf.XmlNamespaceManager);
@@ -2473,13 +2340,14 @@ namespace Wexflow.Server
 
                     if (WexflowServer.WexflowEngine.EnableWorkflowsHotFolder)
                     {
+                        var workflowsFolder = WexflowServer.WexflowEngine.WorkflowsFolder;
                         path = (string)wi.SelectToken("FilePath");
-                        if (string.IsNullOrEmpty(path))
+                        if (string.IsNullOrEmpty(path) || !IsPathUnderDirectory(path, workflowsFolder))
                         {
-                            path = Path.Combine(WexflowServer.WexflowEngine.WorkflowsFolder, $"Workflow_{workflowId}.xml");
+                            path = Path.Combine(workflowsFolder, $"Workflow_{workflowId}.xml");
                             WexflowServer.WexflowEngine.GetWorkflow(workflowId).FilePath = path;
                         }
-                        xdoc.Save(path);
+                        xdoc.Save(Path.GetFullPath(path));
                     }
                     else
                     {
@@ -2500,18 +2368,17 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var user = GetAuthenticatedUser(Context);
+                    if (user == null)
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
+                    var json = RequestStream.FromStream(Request.Body).AsString();
                     var o = JObject.Parse(json);
                     var wi = o.SelectToken("WorkflowInfo") ?? throw new InvalidOperationException();
                     var currentWorkflowId = (int)wi.SelectToken("Id");
                     var isNew = WexflowServer.WexflowEngine.Workflows.All(w => w.Id != currentWorkflowId);
-
-                    var username = Context.CurrentUser.Identity.Name;
-
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-
-
 
                     if (user.UserProfile == Core.Db.UserProfile.Restricted)
                     {
@@ -2556,7 +2423,7 @@ namespace Wexflow.Server
         }
 
         /// <summary>
-        /// Disbles a workflow.
+        /// Disables a workflow.
         /// </summary>
         private void DisableWorkflow()
         {
@@ -2564,14 +2431,15 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    int workflowId = args.id;
-                    var username = Context.CurrentUser.Identity.Name;
+                    var user = GetAuthenticatedUser(Context);
+                    if (user == null)
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
+                    int workflowId = args.id;
                     var wf = WexflowServer.WexflowEngine.Workflows.FirstOrDefault(w => w.Id == workflowId);
                     var res = false;
-
-
 
                     if (user.UserProfile == Core.Db.UserProfile.Restricted)
                     {
@@ -2580,8 +2448,7 @@ namespace Wexflow.Server
 
                     if (user.UserProfile == Core.Db.UserProfile.Administrator && wf != null)
                     {
-                        var workflowDbId = WexflowServer.WexflowEngine.Workflows.First(w => w.Id == workflowId).DbId;
-                        var check = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), workflowDbId);
+                        var check = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), wf.DbId);
                         if (!check)
                         {
                             return GetFalseResponse();
@@ -2633,7 +2500,7 @@ namespace Wexflow.Server
         }
 
         /// <summary>
-        /// Disbles a workflow.
+        /// Enables a workflow.
         /// </summary>
         private void EnableWorkflow()
         {
@@ -2641,13 +2508,15 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    int workflowId = args.id;
-                    var username = Context.CurrentUser.Identity.Name;
+                    var user = GetAuthenticatedUser(Context);
+                    if (user == null)
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
+                    int workflowId = args.id;
                     var wf = WexflowServer.WexflowEngine.Workflows.FirstOrDefault(w => w.Id == workflowId);
                     var res = false;
-
 
                     if (user.UserProfile == Core.Db.UserProfile.Restricted)
                     {
@@ -2656,8 +2525,7 @@ namespace Wexflow.Server
 
                     if (user.UserProfile == Core.Db.UserProfile.Administrator && wf != null)
                     {
-                        var workflowDbId = WexflowServer.WexflowEngine.Workflows.First(w => w.Id == workflowId).DbId;
-                        var check = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), workflowDbId);
+                        var check = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), wf.DbId);
                         if (!check)
                         {
                             return GetFalseResponse();
@@ -2717,12 +2585,22 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var res = true;
+                    var user = GetAuthenticatedUser(Context);
+                    if (user == null)
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
+                    var res = false;
                     var ressr = new SaveResult { FilePath = string.Empty, Result = false };
-                    var username = Context.CurrentUser.Identity.Name;
 
                     var file = Request.Files.Single();
-                    var fileName = file.Name;
+                    var safeFileName = Path.GetFileName(file.Name);
+                    if (string.IsNullOrWhiteSpace(safeFileName))
+                    {
+                        return Nancy.HttpStatusCode.BadRequest;
+                    }
+
                     var ms = new MemoryStream();
                     file.Value.CopyTo(ms);
                     var fileValue = Encoding.UTF8.GetString(ms.ToArray());
@@ -2734,16 +2612,16 @@ namespace Wexflow.Server
                     }
 
                     int workflowId;
-                    var extension = Path.GetExtension(fileName).ToLower();
+                    var extension = Path.GetExtension(safeFileName).ToLowerInvariant();
                     var isXml = extension == ".xml";
-                    if (isXml) // xml
+                    if (isXml)
                     {
                         XNamespace xn = "urn:wexflow-schema";
                         var xdoc = XDocument.Parse(fileValue);
                         workflowId = int.Parse(((xdoc.Element(xn + "Workflow") ?? throw new InvalidOperationException())
                             .Attribute("id") ?? throw new InvalidOperationException()).Value);
                     }
-                    else // json
+                    else
                     {
                         var o = JObject.Parse(fileValue);
                         var wi = o.SelectToken("WorkflowInfo") ?? throw new InvalidOperationException();
@@ -2751,50 +2629,51 @@ namespace Wexflow.Server
                     }
 
                     var isAuthorized = false;
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-
                     if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
                     {
                         isAuthorized = true;
                     }
                     else if (user.UserProfile == Core.Db.UserProfile.Administrator)
                     {
-                        var check = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), workflowId.ToString());
-                        if (check)
-                        {
-                            isAuthorized = true;
-                        }
+                        var existingWorkflow = WexflowServer.WexflowEngine.GetWorkflow(workflowId);
+                        isAuthorized = existingWorkflow == null ||
+                            WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), existingWorkflow.DbId);
                     }
 
-
-                    // if extension is xml then XML else JSON
-                    if (isAuthorized)
+                    if (!isAuthorized)
                     {
-                        if (isXml)
-                        {
-                            var id = await WexflowServer.WexflowEngine.SaveWorkflow(user.GetDbId(), user.UserProfile, fileValue, true);
-                            res = id != "-1";
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
-                            if (WexflowServer.WexflowEngine.EnableWorkflowsHotFolder)
+                    if (isXml)
+                    {
+                        var id = await WexflowServer.WexflowEngine.SaveWorkflow(user.GetDbId(), user.UserProfile, fileValue, true);
+                        res = id != "-1";
+
+                        if (WexflowServer.WexflowEngine.EnableWorkflowsHotFolder)
+                        {
+                            if (res)
                             {
-                                if (res)
+                                var workflowsFolder = WexflowServer.WexflowEngine.WorkflowsFolder;
+                                var path = Path.GetFullPath(Path.Combine(workflowsFolder, safeFileName));
+                                if (!IsPathUnderDirectory(path, workflowsFolder))
                                 {
-                                    var path = Path.Combine(WexflowServer.WexflowEngine.WorkflowsFolder, fileName ?? throw new InvalidOperationException());
-                                    var xdoc = XDocument.Parse(fileValue);
-                                    xdoc.Save(path);
-                                    ressr = new SaveResult { FilePath = path, Result = true };
+                                    return Nancy.HttpStatusCode.BadRequest;
                                 }
-                            }
-                            else
-                            {
-                                ressr = new SaveResult { FilePath = null, Result = true };
+                                var xdoc = XDocument.Parse(fileValue);
+                                xdoc.Save(path);
+                                ressr = new SaveResult { FilePath = path, Result = true };
                             }
                         }
                         else
                         {
-                            ressr = await SaveJsonWorkflow(user, fileValue);
-                            res = ressr.Result;
+                            ressr = new SaveResult { FilePath = null, Result = res };
                         }
+                    }
+                    else
+                    {
+                        ressr = await SaveJsonWorkflow(user, fileValue);
+                        res = ressr.Result;
                     }
 
                     if (!res)
@@ -2836,34 +2715,21 @@ namespace Wexflow.Server
             {
                 try
                 {
+                    var user = GetAuthenticatedUser(Context);
+                    if (user == null)
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
                     var res = false;
-
-                    var username = Context.CurrentUser.Identity.Name;
-
                     int workflowId = int.Parse(Request.Query["w"].ToString());
                     var wf = WexflowServer.WexflowEngine.GetWorkflow(workflowId);
 
-                    if (wf != null)
+                    if (wf != null && IsAuthorizedForWorkflow(user, wf))
                     {
-                        var user = WexflowServer.WexflowEngine.GetUser(username);
-
-
-                        if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
-                        {
-                            WexflowServer.WexflowEngine.DeleteWorkflow(wf.DbId);
-                            res = true;
-                        }
-                        else if (user.UserProfile == Core.Db.UserProfile.Administrator)
-                        {
-                            var check = WexflowServer.WexflowEngine.CheckUserWorkflow(user.GetDbId(), wf.DbId);
-                            if (check)
-                            {
-                                WexflowServer.WexflowEngine.DeleteWorkflow(wf.DbId);
-                                res = true;
-                            }
-                        }
+                        WexflowServer.WexflowEngine.DeleteWorkflow(wf.DbId);
+                        res = true;
                     }
-
 
                     var resStr = JsonConvert.SerializeObject(res);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -2897,12 +2763,20 @@ namespace Wexflow.Server
         {
             Get(GetPattern("graph/{id}"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
-
-                Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow(args.id);
+                Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow((int)args.id);
                 if (wf != null)
                 {
+                    if (!IsAuthorizedForWorkflow(user, wf))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
                     IList<Node> nodes = new List<Node>();
 
                     foreach (var node in wf.ExecutionGraph.Nodes)
@@ -2929,8 +2803,6 @@ namespace Wexflow.Server
                         nodes.Add(new Node(nodeId, nodeName, parentId));
                     }
 
-                    //return nodes.ToArray();
-
                     var nodesStr = JsonConvert.SerializeObject(nodes);
                     var nodesBytes = Encoding.UTF8.GetBytes(nodesStr);
 
@@ -2941,7 +2813,6 @@ namespace Wexflow.Server
                     };
                 }
 
-
                 return new Response
                 {
                     ContentType = "application/json"
@@ -2950,20 +2821,27 @@ namespace Wexflow.Server
         }
 
         /// <summary>
-        /// Returns the execution graph of the workflow.
+        /// Returns the execution graph of the workflow as XML.
         /// </summary>
         private void GetExecutionGraphAsXml()
         {
             Get(GetPattern("graph-xml/{id}"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 var graph = "<ExecutionGraph />";
-
-
-                Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow(args.id);
+                Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow((int)args.id);
                 if (wf != null)
                 {
+                    if (!IsAuthorizedForWorkflow(user, wf))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
                     var xgraph = wf.XDoc.Descendants(wf.XNamespaceWf + "ExecutionGraph").FirstOrDefault();
                     if (xgraph != null)
                     {
@@ -2979,7 +2857,6 @@ namespace Wexflow.Server
                     }
                 }
 
-
                 var graphStr = JsonConvert.SerializeObject(graph);
                 var graphBytes = Encoding.UTF8.GetBytes(graphStr);
 
@@ -2992,20 +2869,27 @@ namespace Wexflow.Server
         }
 
         /// <summary>
-        /// Returns the execution graph of the workflow.
+        /// Returns the execution graph of the workflow as Blockly.
         /// </summary>
         private void GetExecutionGraphAsBlockly()
         {
             Get(GetPattern("graph-blockly/{id}"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 var graph = "<xml />";
-
-
-                Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow(args.id);
+                Core.Workflow wf = WexflowServer.WexflowEngine.GetWorkflow((int)args.id);
                 if (wf != null)
                 {
+                    if (!IsAuthorizedForWorkflow(user, wf))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
                     if (wf.ExecutionGraph != null)
                     {
                         var xml = ExecutionGraphToBlockly(wf.ExecutionGraph);
@@ -3033,7 +2917,6 @@ namespace Wexflow.Server
                         }
                     }
                 }
-
 
                 var graphStr = JsonConvert.SerializeObject(graph);
                 var graphBytes = Encoding.UTF8.GetBytes(graphStr);
@@ -3068,54 +2951,45 @@ namespace Wexflow.Server
 
             if (nodes.Length != 0)
             {
-                if (node is If)
+                if (node is If @if)
                 {
-                    if (node is If @if)
+                    block.Add(new XAttribute("type", "if"), new XElement("field", new XAttribute("name", "IF"), @if.IfId));
+                    var @do = new XElement("statement", new XAttribute("name", "DO"));
+                    @do.Add(NodeToBlockly(graph, GetStartupNode(@if.DoNodes), @if.DoNodes, true, isEvent, ref depth));
+                    block.Add(@do);
+                    if (@if.ElseNodes != null && @if.ElseNodes.Length > 0)
                     {
-                        block.Add(new XAttribute("type", "if"), new XElement("field", new XAttribute("name", "IF"), @if.IfId));
-                        var @do = new XElement("statement", new XAttribute("name", "DO"));
-                        @do.Add(NodeToBlockly(graph, GetStartupNode(@if.DoNodes), @if.DoNodes, true, isEvent, ref depth));
-                        block.Add(@do);
-                        if (@if.ElseNodes != null && @if.ElseNodes.Length > 0)
-                        {
-                            var @else = new XElement("statement", new XAttribute("name", "ELSE"));
-                            @else.Add(NodeToBlockly(graph, GetStartupNode(@if.ElseNodes), @if.ElseNodes, true, isEvent, ref depth));
-                            block.Add(@else);
-                        }
-                        depth = 0;
+                        var @else = new XElement("statement", new XAttribute("name", "ELSE"));
+                        @else.Add(NodeToBlockly(graph, GetStartupNode(@if.ElseNodes), @if.ElseNodes, true, isEvent, ref depth));
+                        block.Add(@else);
                     }
+                    depth = 0;
                 }
-                else if (node is While)
+                else if (node is While @while)
                 {
-                    if (node is While @while)
-                    {
-                        block.Add(new XAttribute("type", "while"), new XElement("field", new XAttribute("name", "WHILE"), @while.WhileId));
-                        var @do = new XElement("statement", new XAttribute("name", "DO"));
-                        @do.Add(NodeToBlockly(graph, GetStartupNode(@while.Nodes), @while.Nodes, true, isEvent, ref depth));
-                        block.Add(@do);
-                        depth = 0;
-                    }
+                    block.Add(new XAttribute("type", "while"), new XElement("field", new XAttribute("name", "WHILE"), @while.WhileId));
+                    var @do = new XElement("statement", new XAttribute("name", "DO"));
+                    @do.Add(NodeToBlockly(graph, GetStartupNode(@while.Nodes), @while.Nodes, true, isEvent, ref depth));
+                    block.Add(@do);
+                    depth = 0;
                 }
-                else if (node is Switch)
+                else if (node is Switch @switch)
                 {
-                    if (node is Switch @switch)
+                    block.Add(new XAttribute("type", "switch"), new XElement("field", new XAttribute("name", "SWITCH"), @switch.SwitchId));
+                    var @case = new XElement("statement", new XAttribute("name", "CASE"));
+                    if (@switch.Cases.Length > 0)
                     {
-                        block.Add(new XAttribute("type", "switch"), new XElement("field", new XAttribute("name", "SWITCH"), @switch.SwitchId));
-                        var @case = new XElement("statement", new XAttribute("name", "CASE"));
-                        if (@switch.Cases.Length > 0)
-                        {
-                            var xcases = SwitchCasesToBlockly(graph, @switch.Cases[0], 0, @switch.Cases.Length > 1 ? @switch.Cases[1] : null, @switch, true, isEvent, ref depth);
-                            @case.Add(xcases);
-                        }
-                        block.Add(@case);
-                        if (@switch.Default != null && @switch.Default.Length > 0)
-                        {
-                            var @default = new XElement("statement", new XAttribute("name", "DEFAULT"));
-                            @default.Add(NodeToBlockly(graph, GetStartupNode(@switch.Default), @switch.Default, true, isEvent, ref depth));
-                            block.Add(@default);
-                        }
-                        depth = 0;
+                        var xcases = SwitchCasesToBlockly(graph, @switch.Cases[0], 0, @switch.Cases.Length > 1 ? @switch.Cases[1] : null, @switch, true, isEvent, ref depth);
+                        @case.Add(xcases);
                     }
+                    block.Add(@case);
+                    if (@switch.Default != null && @switch.Default.Length > 0)
+                    {
+                        var @default = new XElement("statement", new XAttribute("name", "DEFAULT"));
+                        @default.Add(NodeToBlockly(graph, GetStartupNode(@switch.Default), @switch.Default, true, isEvent, ref depth));
+                        block.Add(@default);
+                    }
+                    depth = 0;
                 }
                 else
                 {
@@ -3183,8 +3057,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("status-count"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 var statusCount = WexflowServer.WexflowEngine.GetStatusCount();
                 var sc = new StatusCount
@@ -3207,7 +3084,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(scBytes, 0, scBytes.Length)
                 };
-
             });
         }
 
@@ -3218,20 +3094,16 @@ namespace Wexflow.Server
         {
             Get(GetPattern("user"), args =>
             {
-                var qusername = Context.CurrentUser?.Identity?.Name;
-                string username = Request.Query["username"].ToString();
-
-                var othuser = WexflowServer.WexflowEngine.GetUser(qusername);
-                if (othuser == null)
+                var caller = GetAuthenticatedUser(Context);
+                if (caller == null)
                 {
                     return Nancy.HttpStatusCode.Unauthorized;
                 }
 
-                var isSelf = string.Equals(qusername, username, StringComparison.OrdinalIgnoreCase);
-                var isAdmin = othuser.UserProfile == Core.Db.UserProfile.SuperAdministrator
-                    || othuser.UserProfile == Core.Db.UserProfile.Administrator;
+                string username = Request.Query["username"].ToString();
+                var isSelf = string.Equals(caller.Username, username, StringComparison.OrdinalIgnoreCase);
 
-                if (!isSelf && !isAdmin)
+                if (!isSelf && !IsAdmin(caller))
                 {
                     return Nancy.HttpStatusCode.Unauthorized;
                 }
@@ -3275,30 +3147,27 @@ namespace Wexflow.Server
         {
             Get(GetPattern("search-users"), args =>
             {
-                var qusername = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
+
                 string keyword = Request.Query["keyword"].ToString();
                 int uo = int.Parse(Request.Query["uo"].ToString());
 
-                var q = Array.Empty<User>();
-                var user = WexflowServer.WexflowEngine.GetUser(qusername);
+                var users = WexflowServer.WexflowEngine.GetUsers(keyword, (UserOrderBy)uo);
+                var dateTimeFormat = WexflowServer.Config["DateTimeFormat"];
 
-                if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                var q = users.Select(u => new User
                 {
-                    var users = WexflowServer.WexflowEngine.GetUsers(keyword, (UserOrderBy)uo);
-
-                    var dateTimeFormat = WexflowServer.Config["DateTimeFormat"];
-
-                    q = users.Select(u => new User
-                    {
-                        Id = u.GetDbId(),
-                        Username = u.Username,
-                        Password = u.Password,
-                        UserProfile = (UserProfile)(int)u.UserProfile,
-                        Email = u.Email,
-                        CreatedOn = u.CreatedOn.ToString(dateTimeFormat),
-                        ModifiedOn = u.ModifiedOn.ToString(dateTimeFormat)
-                    }).ToArray();
-                }
+                    Id = u.GetDbId(),
+                    Username = u.Username,
+                    UserProfile = (UserProfile)(int)u.UserProfile,
+                    Email = u.Email,
+                    CreatedOn = u.CreatedOn.ToString(dateTimeFormat),
+                    ModifiedOn = u.ModifiedOn.ToString(dateTimeFormat)
+                }).ToArray();
 
                 var qStr = JsonConvert.SerializeObject(q);
                 var qBytes = Encoding.UTF8.GetBytes(qStr);
@@ -3318,28 +3187,24 @@ namespace Wexflow.Server
         {
             Get(GetPattern("non-restricted-users"), args =>
             {
-                var qusername = Context.CurrentUser.Identity.Name;
-
-                var q = Array.Empty<User>();
-                var user = WexflowServer.WexflowEngine.GetUser(qusername);
-
-                if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
                 {
-                    var users = WexflowServer.WexflowEngine.GetNonRestrictedUsers();
-
-                    var dateTimeFormat = WexflowServer.Config["DateTimeFormat"];
-
-                    q = users.Select(u => new User
-                    {
-                        Id = u.GetDbId(),
-                        Username = u.Username,
-                        Password = u.Password,
-                        UserProfile = (UserProfile)(int)u.UserProfile,
-                        Email = u.Email,
-                        CreatedOn = u.CreatedOn.ToString(dateTimeFormat),
-                        ModifiedOn = u.ModifiedOn.ToString(dateTimeFormat)
-                    }).ToArray();
+                    return Nancy.HttpStatusCode.Unauthorized;
                 }
+
+                var users = WexflowServer.WexflowEngine.GetNonRestrictedUsers();
+                var dateTimeFormat = WexflowServer.Config["DateTimeFormat"];
+
+                var q = users.Select(u => new User
+                {
+                    Id = u.GetDbId(),
+                    Username = u.Username,
+                    UserProfile = (UserProfile)(int)u.UserProfile,
+                    Email = u.Email,
+                    CreatedOn = u.CreatedOn.ToString(dateTimeFormat),
+                    ModifiedOn = u.ModifiedOn.ToString(dateTimeFormat)
+                }).ToArray();
 
                 var qStr = JsonConvert.SerializeObject(q);
                 var qBytes = Encoding.UTF8.GetBytes(qStr);
@@ -3359,32 +3224,27 @@ namespace Wexflow.Server
         {
             Get(GetPattern("search-admins"), args =>
             {
-                var qusername = Context.CurrentUser.Identity.Name;
-                //string qusername = Request.Query["qu"].ToString();
-                //string qpassword = Request.Query["qp"].ToString();
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
+
                 string keyword = Request.Query["keyword"].ToString();
                 int uo = int.Parse(Request.Query["uo"].ToString());
 
-                var q = Array.Empty<User>();
+                var users = WexflowServer.WexflowEngine.GetAdministrators(keyword, (UserOrderBy)uo);
+                var dateTimeFormat = WexflowServer.Config["DateTimeFormat"];
 
-                var user = WexflowServer.WexflowEngine.GetUser(qusername);
-
-                if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                var q = users.Select(u => new User
                 {
-                    var users = WexflowServer.WexflowEngine.GetAdministrators(keyword, (UserOrderBy)uo);
-                    var dateTimeFormat = WexflowServer.Config["DateTimeFormat"];
-
-                    q = users.Select(u => new User
-                    {
-                        Id = u.GetDbId(),
-                        Username = u.Username,
-                        Password = u.Password,
-                        UserProfile = (UserProfile)(int)u.UserProfile,
-                        Email = u.Email,
-                        CreatedOn = u.CreatedOn.ToString(dateTimeFormat),
-                        ModifiedOn = u.ModifiedOn.ToString(dateTimeFormat)
-                    }).ToArray();
-                }
+                    Id = u.GetDbId(),
+                    Username = u.Username,
+                    UserProfile = (UserProfile)(int)u.UserProfile,
+                    Email = u.Email,
+                    CreatedOn = u.CreatedOn.ToString(dateTimeFormat),
+                    ModifiedOn = u.ModifiedOn.ToString(dateTimeFormat)
+                }).ToArray();
 
                 var qStr = JsonConvert.SerializeObject(q);
                 var qBytes = Encoding.UTF8.GetBytes(qStr);
@@ -3406,33 +3266,25 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var qusername = Context.CurrentUser.Identity.Name;
-
-                    var json = RequestStream.FromStream(Request.Body).AsString();
-
-                    var res = false;
-                    var o = JObject.Parse(json);
-
-                    //var qusername = o.Value<string>("QUsername");
-                    //var qpassword = o.Value<string>("QPassword");
-
-                    var user = WexflowServer.WexflowEngine.GetUser(qusername);
-
-                    if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
+                    var user = GetAuthenticatedUser(Context);
+                    if (user == null || user.UserProfile != Core.Db.UserProfile.SuperAdministrator)
                     {
-                        var userId = o.Value<string>("UserId");
-                        var jArray = o.Value<JArray>("UserWorkflows");
-                        WexflowServer.WexflowEngine.DeleteUserWorkflowRelations(userId);
-                        foreach (var item in jArray.Cast<JObject>())
-                        {
-                            var workflowId = item.Value<string>("WorkflowId");
-                            WexflowServer.WexflowEngine.InsertUserWorkflowRelation(userId, workflowId);
-                        }
-
-                        res = true;
+                        return Nancy.HttpStatusCode.Unauthorized;
                     }
 
-                    var resStr = JsonConvert.SerializeObject(res);
+                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var o = JObject.Parse(json);
+
+                    var userId = o.Value<string>("UserId");
+                    var jArray = o.Value<JArray>("UserWorkflows");
+                    WexflowServer.WexflowEngine.DeleteUserWorkflowRelations(userId);
+                    foreach (var item in jArray.Cast<JObject>())
+                    {
+                        var workflowId = item.Value<string>("WorkflowId");
+                        WexflowServer.WexflowEngine.InsertUserWorkflowRelation(userId, workflowId);
+                    }
+
+                    var resStr = JsonConvert.SerializeObject(true);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
 
                     return new Response
@@ -3464,37 +3316,35 @@ namespace Wexflow.Server
         {
             Get(GetPattern("user-workflows"), args =>
             {
-                var qusername = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (user == null || user.UserProfile != Core.Db.UserProfile.SuperAdministrator)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
-                dynamic userId = Request.Query["u"].ToString();
-
+                string userId = Request.Query["u"].ToString();
                 var res = Array.Empty<WorkflowInfo>();
 
-                var user = WexflowServer.WexflowEngine.GetUser(qusername);
-
-                if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
+                try
                 {
-                    try
-                    {
-                        Core.Workflow[] workflows = WexflowServer.WexflowEngine.GetUserWorkflows(userId);
-                        res = workflows
-                            .ToList()
-                            .Select(wf => new WorkflowInfo(wf.DbId, wf.Id, wf.InstanceId, wf.Name, wf.FilePath,
-                            (LaunchType)wf.LaunchType, wf.IsEnabled, wf.IsApproval, wf.EnableParallelJobs, wf.IsWaitingForApproval, wf.Description, wf.IsRunning, wf.IsPaused,
-                            wf.Period.ToString(@"dd\.hh\:mm\:ss"), wf.CronExpression,
-                            wf.IsExecutionGraphEmpty
-                           , wf.LocalVariables.Select(v => new Contracts.Variable { Key = v.Key, Value = v.Value }).ToArray()
-                           , wf.StartedOn.ToString(WexflowServer.Config["DateTimeFormat"])
-                           , wf.RetryCount
-                           , wf.RetryTimeout
-                           , wf.JobStatus
-                           ))
-                            .ToArray();
-                    }
-                    catch (Exception e)
-                    {
-                        Console.WriteLine(@"An error occured while retrieving user workflows: {0}", e);
-                    }
+                    Core.Workflow[] workflows = WexflowServer.WexflowEngine.GetUserWorkflows(userId);
+                    res = workflows
+                        .ToList()
+                        .Select(wf => new WorkflowInfo(wf.DbId, wf.Id, wf.InstanceId, wf.Name, wf.FilePath,
+                        (LaunchType)wf.LaunchType, wf.IsEnabled, wf.IsApproval, wf.EnableParallelJobs, wf.IsWaitingForApproval, wf.Description, wf.IsRunning, wf.IsPaused,
+                        wf.Period.ToString(@"dd\.hh\:mm\:ss"), wf.CronExpression,
+                        wf.IsExecutionGraphEmpty
+                       , wf.LocalVariables.Select(v => new Contracts.Variable { Key = v.Key, Value = v.Value }).ToArray()
+                       , wf.StartedOn.ToString(WexflowServer.Config["DateTimeFormat"])
+                       , wf.RetryCount
+                       , wf.RetryTimeout
+                       , wf.JobStatus
+                       ))
+                        .ToArray();
+                }
+                catch (Exception e)
+                {
+                    Console.WriteLine(@"An error occured while retrieving user workflows: {0}", e);
                 }
 
                 var resStr = JsonConvert.SerializeObject(res);
@@ -3515,25 +3365,29 @@ namespace Wexflow.Server
         {
             Post(GetPattern("insert-user"), args =>
             {
-                var qusername = Context.CurrentUser.Identity.Name;
-                //string qusername = Request.Query["qu"].ToString();
-                //string qpassword = Request.Query["qp"].ToString();
-                string username = Request.Query["username"].ToString();
-                string password = Request.Query["password"].ToString();
-                int userProfile = int.Parse(Request.Query["up"].ToString());
-                string email = Request.Query["email"].ToString();
-
                 try
                 {
-                    var res = false;
-                    var user = WexflowServer.WexflowEngine.GetUser(qusername);
-                    if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
+                    var caller = GetAuthenticatedUser(Context);
+                    if (caller == null || caller.UserProfile != Core.Db.UserProfile.SuperAdministrator)
                     {
-                        WexflowServer.WexflowEngine.InsertUser(username, password, (Core.Db.UserProfile)userProfile, email);
-                        res = true;
+                        return Nancy.HttpStatusCode.Unauthorized;
                     }
 
-                    var resStr = JsonConvert.SerializeObject(res);
+                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var o = JObject.Parse(json);
+                    var username = o.Value<string>("username");
+                    var password = o.Value<string>("password");
+                    var userProfileValue = o.Value<int?>("up");
+                    var email = o.Value<string>("email");
+
+                    if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password) || !userProfileValue.HasValue || !Enum.IsDefined(typeof(Core.Db.UserProfile), userProfileValue.Value))
+                    {
+                        return Nancy.HttpStatusCode.BadRequest;
+                    }
+
+                    WexflowServer.WexflowEngine.InsertUser(username, password, (Core.Db.UserProfile)userProfileValue.Value, email);
+
+                    var resStr = JsonConvert.SerializeObject(true);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
 
                     return new Response
@@ -3565,26 +3419,43 @@ namespace Wexflow.Server
         {
             Post(GetPattern("update-user"), args =>
             {
-                var qusername = Context.CurrentUser.Identity.Name;
-                //string qusername = Request.Query["qu"].ToString();
-                //string qpassword = Request.Query["qp"].ToString();
-                string userId = Request.Query["userId"].ToString();
-                string username = Request.Query["username"].ToString();
-                string password = Request.Query["password"].ToString();
-                int userProfile = int.Parse(Request.Query["up"].ToString());
-                string email = Request.Query["email"].ToString();
-
                 try
                 {
-                    var res = false;
-                    var user = WexflowServer.WexflowEngine.GetUser(qusername);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var caller = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(caller))
                     {
-                        WexflowServer.WexflowEngine.UpdateUser(userId, username, password, (Core.Db.UserProfile)userProfile, email);
-                        res = true;
+                        return Nancy.HttpStatusCode.Unauthorized;
                     }
 
-                    var resStr = JsonConvert.SerializeObject(res);
+                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var o = JObject.Parse(json);
+                    var userId = o.Value<string>("userId");
+                    var username = o.Value<string>("username");
+                    var password = o.Value<string>("password");
+                    var userProfileValue = o.Value<int?>("up");
+                    var email = o.Value<string>("email");
+
+                    if (string.IsNullOrWhiteSpace(userId) || !userProfileValue.HasValue || !Enum.IsDefined(typeof(Core.Db.UserProfile), userProfileValue.Value))
+                    {
+                        return Nancy.HttpStatusCode.BadRequest;
+                    }
+
+                    var requestedProfile = (Core.Db.UserProfile)userProfileValue.Value;
+                    var targetUser = WexflowServer.WexflowEngine.GetUserById(userId);
+                    if (targetUser == null)
+                    {
+                        return Nancy.HttpStatusCode.NotFound;
+                    }
+
+                    if (caller.UserProfile == Core.Db.UserProfile.Administrator &&
+                        (targetUser.UserProfile == Core.Db.UserProfile.SuperAdministrator || requestedProfile == Core.Db.UserProfile.SuperAdministrator))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
+                    WexflowServer.WexflowEngine.UpdateUser(userId, username, password, requestedProfile, email);
+
+                    var resStr = JsonConvert.SerializeObject(true);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
 
                     return new Response
@@ -3616,25 +3487,42 @@ namespace Wexflow.Server
         {
             Post(GetPattern("update-username-email-user-profile"), args =>
             {
-                var qusername = Context.CurrentUser.Identity.Name;
-                //string qusername = Request.Query["qu"].ToString();
-                //string qpassword = Request.Query["qp"].ToString();
-                string userId = Request.Query["userId"].ToString();
-                string username = Request.Query["username"].ToString();
-                string email = Request.Query["email"].ToString();
-                int up = int.Parse(Request.Query["up"].ToString());
-
                 try
                 {
-                    var res = false;
-                    var user = WexflowServer.WexflowEngine.GetUser(qusername);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var caller = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(caller))
                     {
-                        WexflowServer.WexflowEngine.UpdateUsernameAndEmailAndUserProfile(userId, username, email, up);
-                        res = true;
+                        return Nancy.HttpStatusCode.Unauthorized;
                     }
 
-                    var resStr = JsonConvert.SerializeObject(res);
+                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var o = JObject.Parse(json);
+                    var userId = o.Value<string>("userId");
+                    var username = o.Value<string>("username");
+                    var email = o.Value<string>("email");
+                    var upValue = o.Value<int?>("up");
+
+                    if (string.IsNullOrWhiteSpace(userId) || !upValue.HasValue || !Enum.IsDefined(typeof(Core.Db.UserProfile), upValue.Value))
+                    {
+                        return Nancy.HttpStatusCode.BadRequest;
+                    }
+
+                    var requestedProfile = (Core.Db.UserProfile)upValue.Value;
+                    var targetUser = WexflowServer.WexflowEngine.GetUserById(userId);
+                    if (targetUser == null)
+                    {
+                        return Nancy.HttpStatusCode.NotFound;
+                    }
+
+                    if (caller.UserProfile == Core.Db.UserProfile.Administrator &&
+                        (targetUser.UserProfile == Core.Db.UserProfile.SuperAdministrator || requestedProfile == Core.Db.UserProfile.SuperAdministrator))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
+                    WexflowServer.WexflowEngine.UpdateUsernameAndEmailAndUserProfile(userId, username, email, upValue.Value);
+
+                    var resStr = JsonConvert.SerializeObject(true);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
 
                     return new Response
@@ -3666,23 +3554,39 @@ namespace Wexflow.Server
         {
             Post(GetPattern("delete-user"), args =>
             {
-                var qusername = Context.CurrentUser.Identity.Name;
-                //string qusername = Request.Query["qu"].ToString();
-                //string qpassword = Request.Query["qp"].ToString();
-                string username = Request.Query["username"].ToString();
-                string password = Request.Query["password"].ToString();
-
                 try
                 {
-                    var res = false;
-                    var user = WexflowServer.WexflowEngine.GetUser(qusername);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var caller = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(caller))
                     {
-                        WexflowServer.WexflowEngine.DeleteUser(username, password);
-                        res = true;
+                        return Nancy.HttpStatusCode.Unauthorized;
                     }
 
-                    var resStr = JsonConvert.SerializeObject(res);
+                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var o = JObject.Parse(json);
+                    var username = o.Value<string>("username");
+                    var password = o.Value<string>("password");
+
+                    if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+                    {
+                        return Nancy.HttpStatusCode.BadRequest;
+                    }
+
+                    var targetUser = WexflowServer.WexflowEngine.GetUser(username);
+                    if (targetUser == null)
+                    {
+                        return Nancy.HttpStatusCode.NotFound;
+                    }
+
+                    if (caller.UserProfile == Core.Db.UserProfile.Administrator &&
+                        targetUser.UserProfile == Core.Db.UserProfile.SuperAdministrator)
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
+                    WexflowServer.WexflowEngine.DeleteUser(username, password);
+
+                    var resStr = JsonConvert.SerializeObject(true);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
 
                     return new Response
@@ -3761,7 +3665,6 @@ namespace Wexflow.Server
                     }
                 }
 
-                // Always return true when no SMTP error occurred to prevent username/email enumeration
                 return Response.AsJson(true);
             });
         }
@@ -3832,49 +3735,12 @@ namespace Wexflow.Server
                 return $"{configuredAdminUrl.TrimEnd('/')}/forgot-password.html?token={encodedToken}";
             }
 
-            var referer = request.Headers.Referrer;
-            if (!string.IsNullOrWhiteSpace(referer) &&
-                Uri.TryCreate(referer, UriKind.Absolute, out var refererUri) &&
-                refererUri.AbsolutePath.EndsWith("forgot-password.html", StringComparison.OrdinalIgnoreCase))
-            {
-                var basePageUrl = refererUri.GetLeftPart(UriPartial.Path);
-                return $"{basePageUrl}?token={encodedToken}";
-            }
-
-            var origin = request.Headers["Origin"]?.FirstOrDefault();
-            if (!string.IsNullOrWhiteSpace(origin) &&
-                Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
-            {
-                return $"{originUri.GetLeftPart(UriPartial.Authority)}/forgot-password.html?token={encodedToken}";
-            }
-
             return $"{request.Url.SiteBase}/forgot-password.html?token={encodedToken}";
-        }
-
-        /// <summary>
-        /// Generates a random number of 4 digits.
-        /// </summary>
-        /// <returns></returns>
-        private int GenerateRandomNumber()
-        {
-            var min = 1000;
-            var max = 9999;
-            var rdm = new Random();
-            return rdm.Next(min, max);
         }
 
         /// <summary>
         /// Sends an email.
         /// </summary>
-        /// <param name="host"></param>
-        /// <param name="port"></param>
-        /// <param name="enableSsl"></param>
-        /// <param name="user"></param>
-        /// <param name="password"></param>
-        /// <param name="to"></param>
-        /// <param name="from"></param>
-        /// <param name="subject"></param>
-        /// <param name="body"></param>
         private void Send(string host, int port, bool enableSsl, string user, string password, string to, string from, string subject, string body)
         {
             var smtp = new SmtpClient
@@ -3905,7 +3771,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("search-history-entries-by-page-order-by"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 string keyword = Request.Query["s"].ToString();
                 double from = double.Parse(Request.Query["from"].ToString());
@@ -3930,7 +3800,6 @@ namespace Wexflow.Server
                        LaunchType = (LaunchType)(int)e.LaunchType,
                        Description = e.Description,
                        Status = (Contracts.Status)(int)e.Status,
-                       //StatusDate = (e.StatusDate - baseDate).TotalMilliseconds
                        StatusDate = e.StatusDate.ToString(WexflowServer.Config["DateTimeFormat"])
                    }).ToArray();
 
@@ -3942,7 +3811,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(qBytes, 0, qBytes.Length)
                 };
-
             });
         }
 
@@ -3953,8 +3821,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("search-entries-by-page-order-by"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 string keyword = Request.Query["s"].ToString();
                 double from = double.Parse(Request.Query["from"].ToString());
@@ -3978,7 +3849,6 @@ namespace Wexflow.Server
                         LaunchType = (LaunchType)(int)e.LaunchType,
                         Description = e.Description,
                         Status = (Contracts.Status)(int)e.Status,
-                        //StatusDate = (e.StatusDate - baseDate).TotalMilliseconds
                         StatusDate = e.StatusDate.ToString(WexflowServer.Config["DateTimeFormat"])
                     }).ToArray();
 
@@ -3990,7 +3860,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(qBytes, 0, qBytes.Length)
                 };
-
             });
         }
 
@@ -4001,8 +3870,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("history-entries-count-by-date"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 string keyword = Request.Query["s"].ToString();
                 double from = double.Parse(Request.Query["from"].ToString());
@@ -4021,7 +3893,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(countBytes, 0, countBytes.Length)
                 };
-
             });
         }
 
@@ -4032,7 +3903,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("entries-count-by-date"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 string keyword = Request.Query["s"].ToString();
                 double from = double.Parse(Request.Query["from"].ToString());
@@ -4051,7 +3926,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(countBytes, 0, countBytes.Length)
                 };
-
             });
         }
 
@@ -4062,8 +3936,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("history-entry-status-date-min"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 var date = WexflowServer.WexflowEngine.GetHistoryEntryStatusDateMin();
                 var baseDate = new DateTime(1970, 1, 1);
@@ -4077,7 +3954,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(dBytes, 0, dBytes.Length)
                 };
-
             });
         }
 
@@ -4088,8 +3964,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("history-entry-status-date-max"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 var date = WexflowServer.WexflowEngine.GetHistoryEntryStatusDateMax();
                 var baseDate = new DateTime(1970, 1, 1);
@@ -4103,7 +3982,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(dBytes, 0, dBytes.Length)
                 };
-
             });
         }
 
@@ -4114,8 +3992,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("entry-status-date-min"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 var date = WexflowServer.WexflowEngine.GetEntryStatusDateMin();
                 var baseDate = new DateTime(1970, 1, 1);
@@ -4129,7 +4010,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(dBytes, 0, dBytes.Length)
                 };
-
             });
         }
 
@@ -4140,8 +4020,11 @@ namespace Wexflow.Server
         {
             Get(GetPattern("entry-status-date-max"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
                 var date = WexflowServer.WexflowEngine.GetEntryStatusDateMax();
                 var baseDate = new DateTime(1970, 1, 1);
@@ -4155,7 +4038,6 @@ namespace Wexflow.Server
                     ContentType = "application/json",
                     Contents = s => s.Write(dBytes, 0, dBytes.Length)
                 };
-
             });
         }
 
@@ -4168,16 +4050,17 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var user = GetAuthenticatedUser(Context);
+                    if (user == null)
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
+                    var json = RequestStream.FromStream(Request.Body).AsString();
                     var res = false;
 
                     var o = JObject.Parse(json);
                     var workflowDbIds = JsonConvert.DeserializeObject<string[]>(((JArray)o.SelectToken("WorkflowsToDelete") ?? throw new InvalidOperationException()).ToString());
-
-                    var username = Context.CurrentUser.Identity.Name;
-
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
 
                     if (user.UserProfile == Core.Db.UserProfile.SuperAdministrator)
                     {
@@ -4204,7 +4087,6 @@ namespace Wexflow.Server
                         }
                         res = tres;
                     }
-
 
                     var resStr = JsonConvert.SerializeObject(res);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -4240,13 +4122,14 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    dynamic entryId = Request.Query["id"].ToString();
-                    var res = string.Empty;
-                    var username = Context.CurrentUser.Identity.Name;
+                    var user = GetAuthenticatedUser(Context);
+                    if (user == null)
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
-
-                    res = WexflowServer.WexflowEngine.GetEntryLogs(entryId);
-
+                    string entryId = Request.Query["id"].ToString();
+                    var res = WexflowServer.WexflowEngine.GetEntryLogs(entryId);
 
                     var resStr = JsonConvert.SerializeObject(res);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -4282,14 +4165,17 @@ namespace Wexflow.Server
             {
                 try
                 {
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
                     var workflowId = int.Parse(Request.Query["w"].ToString());
                     var jobIdStr = Request.Query["i"].HasValue ? Request.Query["i"].Value : string.Empty;
 
                     Contracts.Entry res = null;
-                    var username = Context.CurrentUser.Identity.Name;
-
-
-                    Core.Db.Entry e = null;
+                    Core.Db.Entry e;
 
                     if (!string.IsNullOrEmpty(jobIdStr))
                     {
@@ -4311,11 +4197,9 @@ namespace Wexflow.Server
                             LaunchType = (LaunchType)(int)e.LaunchType,
                             Description = e.Description,
                             Status = (Contracts.Status)(int)e.Status,
-                            //StatusDate = (e.StatusDate - baseDate).TotalMilliseconds
                             StatusDate = e.StatusDate.ToString(WexflowServer.Config["DateTimeFormat"])
                         };
                     }
-
 
                     var resStr = JsonConvert.SerializeObject(res);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -4351,13 +4235,14 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    dynamic entryId = Request.Query["id"].ToString();
-                    var res = string.Empty;
-                    var username = Context.CurrentUser.Identity.Name;
+                    var user = GetAuthenticatedUser(Context);
+                    if (user == null)
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
-
-                    res = WexflowServer.WexflowEngine.GetHistoryEntryLogs(entryId);
-
+                    string entryId = Request.Query["id"].ToString();
+                    var res = WexflowServer.WexflowEngine.GetHistoryEntryLogs(entryId);
 
                     var resStr = JsonConvert.SerializeObject(res);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -4387,8 +4272,6 @@ namespace Wexflow.Server
         /// <summary>
         /// Returns human readable file size.
         /// </summary>
-        /// <param name="filePath">File path.</param>
-        /// <returns>File size.</returns>
         private string GetFileSize(string filePath)
         {
             if (File.Exists(filePath))
@@ -4402,10 +4285,7 @@ namespace Wexflow.Server
                     len /= 1024;
                 }
 
-                // Adjust the format string to your preferences. For example "{0:0.#}{1}" would
-                // show a single decimal place, and no space.
                 var result = string.Format(CultureInfo.InvariantCulture.NumberFormat, "{0:0.##} {1}", len, sizes[order]);
-
                 return result;
             }
 
@@ -4421,31 +4301,46 @@ namespace Wexflow.Server
             {
                 try
                 {
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
+                    {
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
+
                     var ressr = new SaveResult { FilePath = string.Empty, FileName = string.Empty, Result = false };
-                    var username = Context.CurrentUser.Identity.Name;
 
                     var file = Request.Files.Single();
-                    var fileName = file.Name;
+                    var safeFileName = Path.GetFileName(file.Name);
+                    var recordId = Path.GetFileName(Request.Query["r"].ToString());
+
+                    if (string.IsNullOrWhiteSpace(safeFileName) || string.IsNullOrWhiteSpace(recordId))
+                    {
+                        return Nancy.HttpStatusCode.BadRequest;
+                    }
+
                     var ms = new MemoryStream();
                     file.Value.CopyTo(ms);
 
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var guid = Guid.NewGuid().ToString();
+                    var dir = Path.GetFullPath(Path.Combine(WexflowServer.WexflowEngine.RecordsTempFolder, WexflowServer.WexflowEngine.DbFolderName, recordId, guid));
+                    var filePath = Path.GetFullPath(Path.Combine(dir, safeFileName));
+
+                    if (!IsPathUnderDirectory(dir, WexflowServer.WexflowEngine.RecordsTempFolder) ||
+                        !IsPathUnderDirectory(filePath, WexflowServer.WexflowEngine.RecordsTempFolder))
                     {
-                        dynamic recordId = Request.Query["r"].ToString();
-                        var guid = Guid.NewGuid().ToString();
-                        dynamic dir = Path.Combine(WexflowServer.WexflowEngine.RecordsTempFolder, WexflowServer.WexflowEngine.DbFolderName, recordId, guid);
-                        if (!Directory.Exists(dir))
-                        {
-                            Directory.CreateDirectory(dir);
-                        }
-                        dynamic filePath = Path.Combine(dir, fileName);
-                        File.WriteAllBytes(filePath, ms.ToArray());
-                        ressr.Result = true;
-                        ressr.FilePath = filePath;
-                        ressr.FileName = Path.GetFileName(filePath);
-                        ressr.FileSize = GetFileSize(filePath);
+                        return Nancy.HttpStatusCode.BadRequest;
                     }
+
+                    if (!Directory.Exists(dir))
+                    {
+                        Directory.CreateDirectory(dir);
+                    }
+
+                    File.WriteAllBytes(filePath, ms.ToArray());
+                    ressr.Result = true;
+                    ressr.FilePath = filePath;
+                    ressr.FileName = Path.GetFileName(filePath);
+                    ressr.FileSize = GetFileSize(filePath);
 
                     var resStr = JsonConvert.SerializeObject(ressr);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -4481,10 +4376,8 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var username = Context.CurrentUser?.Identity?.Name;
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-
-                    if (user == null || (user.UserProfile != Core.Db.UserProfile.SuperAdministrator && user.UserProfile != Core.Db.UserProfile.Administrator))
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
                     {
                         return Nancy.HttpStatusCode.Unauthorized;
                     }
@@ -4497,15 +4390,10 @@ namespace Wexflow.Server
 
                     var fullPath = Path.GetFullPath(requestedPath);
 
-                    var allowedRoots = new[]
-                    {
-                        WexflowServer.WexflowEngine.RecordsFolder,
-                        WexflowServer.WexflowEngine.RecordsTempFolder
-                    }
-                    .Where(dir => !string.IsNullOrWhiteSpace(dir))
-                    .Select(dir => Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar);
+                    var isAllowed = IsPathUnderDirectory(fullPath, WexflowServer.WexflowEngine.RecordsFolder) ||
+                                    IsPathUnderDirectory(fullPath, WexflowServer.WexflowEngine.RecordsTempFolder);
 
-                    if (!allowedRoots.Any(root => fullPath.StartsWith(root, StringComparison.OrdinalIgnoreCase)))
+                    if (!isAllowed)
                     {
                         return Nancy.HttpStatusCode.Unauthorized;
                     }
@@ -4546,31 +4434,31 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var res = false;
-
-                    var username = Context.CurrentUser.Identity.Name;
-
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
                     {
-                        string path = Request.Query["p"].ToString();
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
-                        if (path.Contains(WexflowServer.WexflowEngine.RecordsTempFolder))
+                    var res = false;
+                    string path = Request.Query["p"].ToString();
+
+                    if (IsPathUnderDirectory(path, WexflowServer.WexflowEngine.RecordsTempFolder))
+                    {
+                        var fullPath = Path.GetFullPath(path);
+                        if (File.Exists(fullPath))
                         {
-                            if (File.Exists(path))
-                            {
-                                File.Delete(path);
-                                res = true;
+                            File.Delete(fullPath);
+                            res = true;
 
-                                var parentDir = Path.GetDirectoryName(path) ?? throw new InvalidOperationException();
-                                if (WexflowEngine.IsDirectoryEmpty(parentDir))
+                            var parentDir = Path.GetDirectoryName(fullPath);
+                            if (parentDir != null && IsPathUnderDirectory(parentDir, WexflowServer.WexflowEngine.RecordsTempFolder) && WexflowEngine.IsDirectoryEmpty(parentDir))
+                            {
+                                Directory.Delete(parentDir);
+                                var recordTempDir = Directory.GetParent(parentDir)?.FullName;
+                                if (recordTempDir != null && IsPathUnderDirectory(recordTempDir, WexflowServer.WexflowEngine.RecordsTempFolder) && WexflowEngine.IsDirectoryEmpty(recordTempDir))
                                 {
-                                    Directory.Delete(parentDir);
-                                    var recordTempDir = (Directory.GetParent(parentDir) ?? throw new InvalidOperationException()).FullName;
-                                    if (WexflowEngine.IsDirectoryEmpty(recordTempDir))
-                                    {
-                                        Directory.Delete(recordTempDir);
-                                    }
+                                    Directory.Delete(recordTempDir);
                                 }
                             }
                         }
@@ -4610,47 +4498,47 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var res = true;
-
-                    var username = Context.CurrentUser.Identity.Name;
-
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
                     {
-                        var json = RequestStream.FromStream(Request.Body).AsString();
-                        var o = JObject.Parse(json);
-                        var versions = JsonConvert.DeserializeObject<Contracts.Version[]>(o.Value<JArray>("Versions").ToString());
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
-                        foreach (var version in versions)
+                    var res = true;
+                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var o = JObject.Parse(json);
+                    var versions = JsonConvert.DeserializeObject<Contracts.Version[]>(o.Value<JArray>("Versions").ToString());
+
+                    foreach (var version in versions)
+                    {
+                        var path = version.FilePath;
+
+                        try
                         {
-                            var path = version.FilePath;
-
-                            try
+                            if (IsPathUnderDirectory(path, WexflowServer.WexflowEngine.RecordsTempFolder))
                             {
-                                if (path.Contains(WexflowServer.WexflowEngine.RecordsTempFolder))
+                                var fullPath = Path.GetFullPath(path);
+                                if (File.Exists(fullPath))
                                 {
-                                    if (File.Exists(path))
-                                    {
-                                        File.Delete(path);
+                                    File.Delete(fullPath);
 
-                                        var parentDir = Path.GetDirectoryName(path) ?? throw new InvalidOperationException();
-                                        if (WexflowEngine.IsDirectoryEmpty(parentDir))
+                                    var parentDir = Path.GetDirectoryName(fullPath);
+                                    if (parentDir != null && IsPathUnderDirectory(parentDir, WexflowServer.WexflowEngine.RecordsTempFolder) && WexflowEngine.IsDirectoryEmpty(parentDir))
+                                    {
+                                        Directory.Delete(parentDir);
+                                        var recordTempDir = Directory.GetParent(parentDir)?.FullName;
+                                        if (recordTempDir != null && IsPathUnderDirectory(recordTempDir, WexflowServer.WexflowEngine.RecordsTempFolder) && WexflowEngine.IsDirectoryEmpty(recordTempDir))
                                         {
-                                            Directory.Delete(parentDir);
-                                            var recordTempDir = (Directory.GetParent(parentDir) ?? throw new InvalidOperationException()).FullName;
-                                            if (WexflowEngine.IsDirectoryEmpty(recordTempDir))
-                                            {
-                                                Directory.Delete(recordTempDir);
-                                            }
+                                            Directory.Delete(recordTempDir);
                                         }
                                     }
                                 }
                             }
-                            catch (Exception e)
-                            {
-                                Console.WriteLine(e);
-                                res = false;
-                            }
+                        }
+                        catch (Exception e)
+                        {
+                            Console.WriteLine(e);
+                            res = false;
                         }
                     }
 
@@ -4688,64 +4576,62 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var res = false;
-                    var username = Context.CurrentUser.Identity.Name;
-
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
                     {
-                        var json = RequestStream.FromStream(Request.Body).AsString();
-                        var o = JObject.Parse(json);
-
-                        var id = o.Value<string>("Id");
-                        var name = o.Value<string>("Name");
-                        var description = o.Value<string>("Description");
-                        var startDate = o.Value<string>("StartDate");
-                        var endDate = o.Value<string>("EndDate");
-                        var comments = o.Value<string>("Comments");
-                        var approved = o.Value<bool>("Approved");
-                        var managerComments = o.Value<string>("ManagerComments");
-                        var modifiedBy = o.Value<string>("ModifiedBy");
-                        var modifiedOn = o.Value<string>("ModifiedOn");
-                        var createdBy = o.Value<string>("CreatedBy");
-                        var createdOn = o.Value<string>("CreatedOn");
-                        var assignedTo = o.Value<string>("AssignedTo");
-                        var assignedOn = o.Value<string>("AssignedOn");
-                        var versions = JsonConvert.DeserializeObject<Contracts.Version[]>(o.Value<JArray>("Versions").ToString());
-
-                        var dateTimeFormat = WexflowServer.Config["DateTimeFormat"];
-
-                        var record = new Core.Db.Record
-                        {
-                            Name = name,
-                            Description = description,
-                            StartDate = string.IsNullOrEmpty(startDate) ? null : (DateTime?)DateTime.ParseExact(startDate, "dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture),
-                            EndDate = string.IsNullOrEmpty(endDate) ? null : (DateTime?)DateTime.ParseExact(endDate, "dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture),
-                            Comments = comments,
-                            Approved = approved,
-                            ManagerComments = managerComments,
-                            ModifiedBy = !string.IsNullOrEmpty(modifiedBy) ? WexflowServer.WexflowEngine.GetUser(modifiedBy).GetDbId() : null,
-                            ModifiedOn = string.IsNullOrEmpty(modifiedOn) ? null : (DateTime?)DateTime.ParseExact(modifiedOn, dateTimeFormat, CultureInfo.InvariantCulture),
-                            CreatedBy = !string.IsNullOrEmpty(createdBy) ? WexflowServer.WexflowEngine.GetUser(createdBy).GetDbId() : null,
-                            CreatedOn = !string.IsNullOrEmpty(createdOn) ? DateTime.ParseExact(createdOn, dateTimeFormat, CultureInfo.InvariantCulture) : DateTime.MinValue,
-                            AssignedTo = !string.IsNullOrEmpty(assignedTo) ? WexflowServer.WexflowEngine.GetUser(assignedTo).GetDbId() : null,
-                            AssignedOn = string.IsNullOrEmpty(assignedOn) ? null : (DateTime?)DateTime.ParseExact(assignedOn, dateTimeFormat, CultureInfo.InvariantCulture)
-                        };
-
-                        var recordVersions = new List<Core.Db.Version>();
-                        foreach (var version in versions)
-                        {
-                            recordVersions.Add(new Core.Db.Version
-                            {
-                                RecordId = version.RecordId,
-                                FilePath = version.FilePath
-                            });
-                        }
-
-                        var recordId = WexflowServer.WexflowEngine.SaveRecord(id, record, recordVersions);
-
-                        res = recordId != "-1";
+                        return Nancy.HttpStatusCode.Unauthorized;
                     }
+
+                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var o = JObject.Parse(json);
+
+                    var id = o.Value<string>("Id");
+                    var name = o.Value<string>("Name");
+                    var description = o.Value<string>("Description");
+                    var startDate = o.Value<string>("StartDate");
+                    var endDate = o.Value<string>("EndDate");
+                    var comments = o.Value<string>("Comments");
+                    var approved = o.Value<bool>("Approved");
+                    var managerComments = o.Value<string>("ManagerComments");
+                    var modifiedBy = o.Value<string>("ModifiedBy");
+                    var modifiedOn = o.Value<string>("ModifiedOn");
+                    var createdBy = o.Value<string>("CreatedBy");
+                    var createdOn = o.Value<string>("CreatedOn");
+                    var assignedTo = o.Value<string>("AssignedTo");
+                    var assignedOn = o.Value<string>("AssignedOn");
+                    var versions = JsonConvert.DeserializeObject<Contracts.Version[]>(o.Value<JArray>("Versions").ToString());
+
+                    var dateTimeFormat = WexflowServer.Config["DateTimeFormat"];
+
+                    var record = new Core.Db.Record
+                    {
+                        Name = name,
+                        Description = description,
+                        StartDate = string.IsNullOrEmpty(startDate) ? null : (DateTime?)DateTime.ParseExact(startDate, "dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture),
+                        EndDate = string.IsNullOrEmpty(endDate) ? null : (DateTime?)DateTime.ParseExact(endDate, "dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture),
+                        Comments = comments,
+                        Approved = approved,
+                        ManagerComments = managerComments,
+                        ModifiedBy = !string.IsNullOrEmpty(modifiedBy) ? WexflowServer.WexflowEngine.GetUser(modifiedBy).GetDbId() : null,
+                        ModifiedOn = string.IsNullOrEmpty(modifiedOn) ? null : (DateTime?)DateTime.ParseExact(modifiedOn, dateTimeFormat, CultureInfo.InvariantCulture),
+                        CreatedBy = !string.IsNullOrEmpty(createdBy) ? WexflowServer.WexflowEngine.GetUser(createdBy).GetDbId() : null,
+                        CreatedOn = !string.IsNullOrEmpty(createdOn) ? DateTime.ParseExact(createdOn, dateTimeFormat, CultureInfo.InvariantCulture) : DateTime.MinValue,
+                        AssignedTo = !string.IsNullOrEmpty(assignedTo) ? WexflowServer.WexflowEngine.GetUser(assignedTo).GetDbId() : null,
+                        AssignedOn = string.IsNullOrEmpty(assignedOn) ? null : (DateTime?)DateTime.ParseExact(assignedOn, dateTimeFormat, CultureInfo.InvariantCulture)
+                    };
+
+                    var recordVersions = new List<Core.Db.Version>();
+                    foreach (var version in versions)
+                    {
+                        recordVersions.Add(new Core.Db.Version
+                        {
+                            RecordId = version.RecordId,
+                            FilePath = version.FilePath
+                        });
+                    }
+
+                    var recordId = WexflowServer.WexflowEngine.SaveRecord(id, record, recordVersions);
+                    var res = recordId != "-1";
 
                     var resStr = JsonConvert.SerializeObject(res);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -4773,7 +4659,7 @@ namespace Wexflow.Server
         }
 
         /// <summary>
-        /// Deletes records
+        /// Deletes records.
         /// </summary>
         private void DeleteRecords()
         {
@@ -4781,17 +4667,15 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var res = false;
-
-                    var username = Context.CurrentUser.Identity.Name;
-
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
                     {
-                        var json = RequestStream.FromStream(Request.Body).AsString();
-                        var recordIds = JsonConvert.DeserializeObject<string[]>(JArray.Parse(json).ToString());
-                        res = WexflowServer.WexflowEngine.DeleteRecords(recordIds);
+                        return Nancy.HttpStatusCode.Unauthorized;
                     }
+
+                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var recordIds = JsonConvert.DeserializeObject<string[]>(JArray.Parse(json).ToString());
+                    var res = WexflowServer.WexflowEngine.DeleteRecords(recordIds);
 
                     var resStr = JsonConvert.SerializeObject(res);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -4825,82 +4709,76 @@ namespace Wexflow.Server
         {
             Get(GetPattern("search-records"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
-                dynamic keyword = Request.Query["s"].ToString();
-
-                var records = Array.Empty<Contracts.Record>();
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
-                if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
                 {
-                    dynamic recordsArray = WexflowServer.WexflowEngine.GetRecords(keyword);
-                    var recordsList = new List<Contracts.Record>();
-                    foreach (var record in recordsArray)
-                    {
-                        Core.Db.User createdBy = !string.IsNullOrEmpty(record.CreatedBy) ? WexflowServer.WexflowEngine.GetUserById(record.CreatedBy) : null;
-                        Core.Db.User modifiedBy = !string.IsNullOrEmpty(record.ModifiedBy) ? WexflowServer.WexflowEngine.GetUserById(record.ModifiedBy) : null;
-                        Core.Db.User assignedTo = !string.IsNullOrEmpty(record.AssignedTo) ? WexflowServer.WexflowEngine.GetUserById(record.AssignedTo) : null;
-                        var r = new Contracts.Record
-                        {
-                            Id = record.GetDbId(),
-                            Name = record.Name,
-                            Description = record.Description,
-                            StartDate = record.StartDate != null ? record.StartDate.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
-                            EndDate = record.EndDate != null ? record.EndDate.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
-                            Comments = record.Comments,
-                            Approved = record.Approved,
-                            ManagerComments = record.ManagerComments,
-                            ModifiedBy = modifiedBy != null ? modifiedBy.Username : string.Empty,
-                            ModifiedOn = record.ModifiedOn != null ? record.ModifiedOn.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
-                            CreatedBy = createdBy != null ? createdBy.Username : string.Empty,
-                            CreatedOn = record.CreatedOn.ToString(WexflowServer.Config["DateTimeFormat"]),
-                            AssignedTo = assignedTo != null ? assignedTo.Username : string.Empty,
-                            AssignedOn = record.AssignedOn != null ? record.AssignedOn.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty
-                        };
-
-                        // Approvers
-                        Core.Db.Approver[] approvers = WexflowServer.WexflowEngine.GetApprovers(record.GetDbId());
-                        var approversList = new List<Contracts.Approver>();
-                        foreach (var approver in approvers)
-                        {
-                            var approverUser = WexflowServer.WexflowEngine.GetUserById(approver.UserId);
-                            if (approverUser != null)
-                            {
-                                var a = new Contracts.Approver
-                                {
-                                    ApprovedBy = approverUser.Username,
-                                    Approved = approver.Approved,
-                                    ApprovedOn = approver.ApprovedOn == null ? string.Empty : approver.ApprovedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"])
-                                };
-                                approversList.Add(a);
-                            }
-                        }
-                        r.Approvers = approversList.ToArray();
-
-                        // Versions
-                        dynamic versions = WexflowServer.WexflowEngine.GetVersions(record.GetDbId());
-                        var versionsList = new List<Contracts.Version>();
-                        foreach (var version in versions)
-                        {
-                            var v = new Contracts.Version
-                            {
-                                Id = version.GetDbId(),
-                                RecordId = version.RecordId,
-                                FilePath = version.FilePath,
-                                FileName = Path.GetFileName(version.FilePath),
-                                CreatedOn = version.CreatedOn.ToString(WexflowServer.Config["DateTimeFormat"]),
-                                FileSize = GetFileSize(version.FilePath)
-                            };
-                            versionsList.Add(v);
-                        }
-                        r.Versions = versionsList.ToArray();
-                        recordsList.Add(r);
-                    }
-                    records = recordsList.ToArray();
+                    return Nancy.HttpStatusCode.Unauthorized;
                 }
 
-                var recordsStr = JsonConvert.SerializeObject(records);
+                string keyword = Request.Query["s"].ToString();
+                var recordsArray = WexflowServer.WexflowEngine.GetRecords(keyword);
+                var recordsList = new List<Contracts.Record>();
+                foreach (var record in recordsArray)
+                {
+                    Core.Db.User createdBy = !string.IsNullOrEmpty(record.CreatedBy) ? WexflowServer.WexflowEngine.GetUserById(record.CreatedBy) : null;
+                    Core.Db.User modifiedBy = !string.IsNullOrEmpty(record.ModifiedBy) ? WexflowServer.WexflowEngine.GetUserById(record.ModifiedBy) : null;
+                    Core.Db.User assignedTo = !string.IsNullOrEmpty(record.AssignedTo) ? WexflowServer.WexflowEngine.GetUserById(record.AssignedTo) : null;
+                    var r = new Contracts.Record
+                    {
+                        Id = record.GetDbId(),
+                        Name = record.Name,
+                        Description = record.Description,
+                        StartDate = record.StartDate != null ? record.StartDate.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
+                        EndDate = record.EndDate != null ? record.EndDate.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
+                        Comments = record.Comments,
+                        Approved = record.Approved,
+                        ManagerComments = record.ManagerComments,
+                        ModifiedBy = modifiedBy != null ? modifiedBy.Username : string.Empty,
+                        ModifiedOn = record.ModifiedOn != null ? record.ModifiedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
+                        CreatedBy = createdBy != null ? createdBy.Username : string.Empty,
+                        CreatedOn = record.CreatedOn.ToString(WexflowServer.Config["DateTimeFormat"]),
+                        AssignedTo = assignedTo != null ? assignedTo.Username : string.Empty,
+                        AssignedOn = record.AssignedOn != null ? record.AssignedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty
+                    };
+
+                    Core.Db.Approver[] approvers = WexflowServer.WexflowEngine.GetApprovers(record.GetDbId());
+                    var approversList = new List<Contracts.Approver>();
+                    foreach (var approver in approvers)
+                    {
+                        var approverUser = WexflowServer.WexflowEngine.GetUserById(approver.UserId);
+                        if (approverUser != null)
+                        {
+                            var a = new Contracts.Approver
+                            {
+                                ApprovedBy = approverUser.Username,
+                                Approved = approver.Approved,
+                                ApprovedOn = approver.ApprovedOn == null ? string.Empty : approver.ApprovedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"])
+                            };
+                            approversList.Add(a);
+                        }
+                    }
+                    r.Approvers = approversList.ToArray();
+
+                    dynamic versions = WexflowServer.WexflowEngine.GetVersions(record.GetDbId());
+                    var versionsList = new List<Contracts.Version>();
+                    foreach (var version in versions)
+                    {
+                        var v = new Contracts.Version
+                        {
+                            Id = version.GetDbId(),
+                            RecordId = version.RecordId,
+                            FilePath = version.FilePath,
+                            FileName = Path.GetFileName(version.FilePath),
+                            CreatedOn = version.CreatedOn.ToString(WexflowServer.Config["DateTimeFormat"]),
+                            FileSize = GetFileSize(version.FilePath)
+                        };
+                        versionsList.Add(v);
+                    }
+                    r.Versions = versionsList.ToArray();
+                    recordsList.Add(r);
+                }
+
+                var recordsStr = JsonConvert.SerializeObject(recordsList.ToArray());
                 var recordsBytes = Encoding.UTF8.GetBytes(recordsStr);
 
                 return new Response
@@ -4918,83 +4796,87 @@ namespace Wexflow.Server
         {
             Get(GetPattern("records-created-by"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
-                dynamic createdByUsername = Request.Query["c"].ToString();
-                Core.Db.User createdBy = WexflowServer.WexflowEngine.GetUser(createdByUsername);
-
-                var records = Array.Empty<Contracts.Record>();
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
-                if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
                 {
-                    var recordsArray = WexflowServer.WexflowEngine.GetRecordsCreatedBy(createdBy.GetDbId());
-                    var recordsList = new List<Contracts.Record>();
-                    foreach (var record in recordsArray)
-                    {
-                        var createdByUser = !string.IsNullOrEmpty(record.CreatedBy) ? WexflowServer.WexflowEngine.GetUserById(record.CreatedBy) : null;
-                        var modifiedByUser = !string.IsNullOrEmpty(record.ModifiedBy) ? WexflowServer.WexflowEngine.GetUserById(record.ModifiedBy) : null;
-                        var assignedToUser = !string.IsNullOrEmpty(record.AssignedTo) ? WexflowServer.WexflowEngine.GetUserById(record.AssignedTo) : null;
-                        var r = new Contracts.Record
-                        {
-                            Id = record.GetDbId(),
-                            Name = record.Name,
-                            Description = record.Description,
-                            StartDate = record.StartDate.HasValue ? record.StartDate.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
-                            EndDate = record.EndDate.HasValue ? record.EndDate.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
-                            Comments = record.Comments,
-                            Approved = record.Approved,
-                            ManagerComments = record.ManagerComments,
-                            ModifiedBy = modifiedByUser != null ? modifiedByUser.Username : string.Empty,
-                            ModifiedOn = record.ModifiedOn.HasValue ? record.ModifiedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
-                            CreatedBy = createdByUser != null ? createdByUser.Username : string.Empty,
-                            CreatedOn = record.CreatedOn.ToString(WexflowServer.Config["DateTimeFormat"]),
-                            AssignedTo = assignedToUser != null ? assignedToUser.Username : string.Empty,
-                            AssignedOn = record.AssignedOn.HasValue ? record.AssignedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty
-                        };
-
-                        // Approvers
-                        var approvers = WexflowServer.WexflowEngine.GetApprovers(record.GetDbId());
-                        var approversList = new List<Contracts.Approver>();
-                        foreach (var approver in approvers)
-                        {
-                            var approverUser = WexflowServer.WexflowEngine.GetUserById(approver.UserId);
-                            if (approverUser != null)
-                            {
-                                var a = new Contracts.Approver
-                                {
-                                    ApprovedBy = approverUser.Username,
-                                    Approved = approver.Approved,
-                                    ApprovedOn = approver.ApprovedOn == null ? string.Empty : approver.ApprovedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"])
-                                };
-                                approversList.Add(a);
-                            }
-                        }
-                        r.Approvers = approversList.ToArray();
-
-                        // Versions
-                        var versions = WexflowServer.WexflowEngine.GetVersions(record.GetDbId());
-                        var versionsList = new List<Contracts.Version>();
-                        foreach (var version in versions)
-                        {
-                            var v = new Contracts.Version
-                            {
-                                Id = version.GetDbId(),
-                                RecordId = version.RecordId,
-                                FilePath = version.FilePath,
-                                FileName = Path.GetFileName(version.FilePath),
-                                CreatedOn = version.CreatedOn.ToString(WexflowServer.Config["DateTimeFormat"]),
-                                FileSize = GetFileSize(version.FilePath)
-                            };
-                            versionsList.Add(v);
-                        }
-                        r.Versions = versionsList.ToArray();
-                        recordsList.Add(r);
-                    }
-                    records = recordsList.ToArray();
+                    return Nancy.HttpStatusCode.Unauthorized;
                 }
 
-                var recordsStr = JsonConvert.SerializeObject(records);
+                string createdByUsername = Request.Query["c"].ToString();
+                Core.Db.User createdBy = WexflowServer.WexflowEngine.GetUser(createdByUsername);
+                if (createdBy == null)
+                {
+                    var emptyBytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(Array.Empty<Contracts.Record>()));
+                    return new Response
+                    {
+                        ContentType = "application/json",
+                        Contents = s => s.Write(emptyBytes, 0, emptyBytes.Length)
+                    };
+                }
+
+                var recordsArray = WexflowServer.WexflowEngine.GetRecordsCreatedBy(createdBy.GetDbId());
+                var recordsList = new List<Contracts.Record>();
+                foreach (var record in recordsArray)
+                {
+                    var createdByUser = !string.IsNullOrEmpty(record.CreatedBy) ? WexflowServer.WexflowEngine.GetUserById(record.CreatedBy) : null;
+                    var modifiedByUser = !string.IsNullOrEmpty(record.ModifiedBy) ? WexflowServer.WexflowEngine.GetUserById(record.ModifiedBy) : null;
+                    var assignedToUser = !string.IsNullOrEmpty(record.AssignedTo) ? WexflowServer.WexflowEngine.GetUserById(record.AssignedTo) : null;
+                    var r = new Contracts.Record
+                    {
+                        Id = record.GetDbId(),
+                        Name = record.Name,
+                        Description = record.Description,
+                        StartDate = record.StartDate.HasValue ? record.StartDate.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
+                        EndDate = record.EndDate.HasValue ? record.EndDate.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
+                        Comments = record.Comments,
+                        Approved = record.Approved,
+                        ManagerComments = record.ManagerComments,
+                        ModifiedBy = modifiedByUser != null ? modifiedByUser.Username : string.Empty,
+                        ModifiedOn = record.ModifiedOn.HasValue ? record.ModifiedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
+                        CreatedBy = createdByUser != null ? createdByUser.Username : string.Empty,
+                        CreatedOn = record.CreatedOn.ToString(WexflowServer.Config["DateTimeFormat"]),
+                        AssignedTo = assignedToUser != null ? assignedToUser.Username : string.Empty,
+                        AssignedOn = record.AssignedOn.HasValue ? record.AssignedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty
+                    };
+
+                    var approvers = WexflowServer.WexflowEngine.GetApprovers(record.GetDbId());
+                    var approversList = new List<Contracts.Approver>();
+                    foreach (var approver in approvers)
+                    {
+                        var approverUser = WexflowServer.WexflowEngine.GetUserById(approver.UserId);
+                        if (approverUser != null)
+                        {
+                            var a = new Contracts.Approver
+                            {
+                                ApprovedBy = approverUser.Username,
+                                Approved = approver.Approved,
+                                ApprovedOn = approver.ApprovedOn == null ? string.Empty : approver.ApprovedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"])
+                            };
+                            approversList.Add(a);
+                        }
+                    }
+                    r.Approvers = approversList.ToArray();
+
+                    var versions = WexflowServer.WexflowEngine.GetVersions(record.GetDbId());
+                    var versionsList = new List<Contracts.Version>();
+                    foreach (var version in versions)
+                    {
+                        var v = new Contracts.Version
+                        {
+                            Id = version.GetDbId(),
+                            RecordId = version.RecordId,
+                            FilePath = version.FilePath,
+                            FileName = Path.GetFileName(version.FilePath),
+                            CreatedOn = version.CreatedOn.ToString(WexflowServer.Config["DateTimeFormat"]),
+                            FileSize = GetFileSize(version.FilePath)
+                        };
+                        versionsList.Add(v);
+                    }
+                    r.Versions = versionsList.ToArray();
+                    recordsList.Add(r);
+                }
+
+                var recordsStr = JsonConvert.SerializeObject(recordsList.ToArray());
                 var recordsBytes = Encoding.UTF8.GetBytes(recordsStr);
 
                 return new Response
@@ -5012,86 +4894,81 @@ namespace Wexflow.Server
         {
             Get(GetPattern("search-records-created-by-or-assigned-to"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
-                dynamic keyword = Request.Query["s"].ToString();
-                dynamic createdByUsername = Request.Query["c"].ToString();
-                Core.Db.User createdBy = !string.IsNullOrEmpty(createdByUsername) ? WexflowServer.WexflowEngine.GetUser(createdByUsername) : null;
-                dynamic assignedToUsername = Request.Query["a"].ToString();
-                Core.Db.User assignedTo = !string.IsNullOrEmpty(assignedToUsername) ? WexflowServer.WexflowEngine.GetUser(assignedToUsername) : null;
-
-                var records = Array.Empty<Contracts.Record>();
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
-                if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
                 {
-                    dynamic recordsArray = WexflowServer.WexflowEngine.GetRecordsCreatedByOrAssignedTo(createdBy != null ? createdBy.GetDbId() : string.Empty, assignedTo != null ? assignedTo.GetDbId() : string.Empty, keyword);
-                    var recordsList = new List<Contracts.Record>();
-                    foreach (var record in recordsArray)
-                    {
-                        Core.Db.User createdByUser = !string.IsNullOrEmpty(record.CreatedBy) ? WexflowServer.WexflowEngine.GetUserById(record.CreatedBy) : null;
-                        Core.Db.User modifiedByUser = !string.IsNullOrEmpty(record.ModifiedBy) ? WexflowServer.WexflowEngine.GetUserById(record.ModifiedBy) : null;
-                        Core.Db.User assignedToUser = !string.IsNullOrEmpty(record.AssignedTo) ? WexflowServer.WexflowEngine.GetUserById(record.AssignedTo) : null;
-                        var r = new Contracts.Record
-                        {
-                            Id = record.GetDbId(),
-                            Name = record.Name,
-                            Description = record.Description,
-                            StartDate = record.StartDate != null ? record.StartDate.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
-                            EndDate = record.EndDate != null ? record.EndDate.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
-                            Comments = record.Comments,
-                            Approved = record.Approved,
-                            ManagerComments = record.ManagerComments,
-                            ModifiedBy = modifiedByUser != null ? modifiedByUser.Username : string.Empty,
-                            ModifiedOn = record.ModifiedOn != null ? record.ModifiedOn.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
-                            CreatedBy = createdByUser != null ? createdByUser.Username : string.Empty,
-                            CreatedOn = record.CreatedOn.ToString(WexflowServer.Config["DateTimeFormat"]),
-                            AssignedTo = assignedToUser != null ? assignedToUser.Username : string.Empty,
-                            AssignedOn = record.AssignedOn != null ? record.AssignedOn.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty
-                        };
-
-                        // Approvers
-                        Core.Db.Approver[] approvers = WexflowServer.WexflowEngine.GetApprovers(record.GetDbId());
-                        var approversList = new List<Contracts.Approver>();
-                        foreach (var approver in approvers)
-                        {
-                            var approverUser = WexflowServer.WexflowEngine.GetUserById(approver.UserId);
-                            if (approverUser != null)
-                            {
-                                var a = new Contracts.Approver
-                                {
-                                    ApprovedBy = approverUser.Username,
-                                    Approved = approver.Approved,
-                                    ApprovedOn = approver.ApprovedOn == null ? string.Empty : approver.ApprovedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"])
-                                };
-                                approversList.Add(a);
-                            }
-                        }
-                        r.Approvers = approversList.ToArray();
-
-                        // Versions
-                        dynamic versions = WexflowServer.WexflowEngine.GetVersions(record.GetDbId());
-                        var versionsList = new List<Contracts.Version>();
-                        foreach (var version in versions)
-                        {
-                            var v = new Contracts.Version
-                            {
-                                Id = version.GetDbId(),
-                                RecordId = version.RecordId,
-                                FilePath = version.FilePath,
-                                FileName = Path.GetFileName(version.FilePath),
-                                CreatedOn = version.CreatedOn.ToString(WexflowServer.Config["DateTimeFormat"]),
-                                FileSize = GetFileSize(version.FilePath)
-                            };
-                            versionsList.Add(v);
-                        }
-                        r.Versions = versionsList.ToArray();
-                        recordsList.Add(r);
-                    }
-                    records = recordsList.ToArray();
+                    return Nancy.HttpStatusCode.Unauthorized;
                 }
 
-                var recordsStr = JsonConvert.SerializeObject(records);
+                string keyword = Request.Query["s"].ToString();
+                string createdByUsername = Request.Query["c"].ToString();
+                Core.Db.User createdBy = !string.IsNullOrEmpty(createdByUsername) ? WexflowServer.WexflowEngine.GetUser(createdByUsername) : null;
+                string assignedToUsername = Request.Query["a"].ToString();
+                Core.Db.User assignedTo = !string.IsNullOrEmpty(assignedToUsername) ? WexflowServer.WexflowEngine.GetUser(assignedToUsername) : null;
+
+                var recordsArray = WexflowServer.WexflowEngine.GetRecordsCreatedByOrAssignedTo(createdBy != null ? createdBy.GetDbId() : string.Empty, assignedTo != null ? assignedTo.GetDbId() : string.Empty, keyword);
+                var recordsList = new List<Contracts.Record>();
+                foreach (var record in recordsArray)
+                {
+                    Core.Db.User createdByUser = !string.IsNullOrEmpty(record.CreatedBy) ? WexflowServer.WexflowEngine.GetUserById(record.CreatedBy) : null;
+                    Core.Db.User modifiedByUser = !string.IsNullOrEmpty(record.ModifiedBy) ? WexflowServer.WexflowEngine.GetUserById(record.ModifiedBy) : null;
+                    Core.Db.User assignedToUser = !string.IsNullOrEmpty(record.AssignedTo) ? WexflowServer.WexflowEngine.GetUserById(record.AssignedTo) : null;
+                    var r = new Contracts.Record
+                    {
+                        Id = record.GetDbId(),
+                        Name = record.Name,
+                        Description = record.Description,
+                        StartDate = record.StartDate != null ? record.StartDate.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
+                        EndDate = record.EndDate != null ? record.EndDate.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
+                        Comments = record.Comments,
+                        Approved = record.Approved,
+                        ManagerComments = record.ManagerComments,
+                        ModifiedBy = modifiedByUser != null ? modifiedByUser.Username : string.Empty,
+                        ModifiedOn = record.ModifiedOn != null ? record.ModifiedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty,
+                        CreatedBy = createdByUser != null ? createdByUser.Username : string.Empty,
+                        CreatedOn = record.CreatedOn.ToString(WexflowServer.Config["DateTimeFormat"]),
+                        AssignedTo = assignedToUser != null ? assignedToUser.Username : string.Empty,
+                        AssignedOn = record.AssignedOn != null ? record.AssignedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"]) : string.Empty
+                    };
+
+                    Core.Db.Approver[] approvers = WexflowServer.WexflowEngine.GetApprovers(record.GetDbId());
+                    var approversList = new List<Contracts.Approver>();
+                    foreach (var approver in approvers)
+                    {
+                        var approverUser = WexflowServer.WexflowEngine.GetUserById(approver.UserId);
+                        if (approverUser != null)
+                        {
+                            var a = new Contracts.Approver
+                            {
+                                ApprovedBy = approverUser.Username,
+                                Approved = approver.Approved,
+                                ApprovedOn = approver.ApprovedOn == null ? string.Empty : approver.ApprovedOn.Value.ToString(WexflowServer.Config["DateTimeFormat"])
+                            };
+                            approversList.Add(a);
+                        }
+                    }
+                    r.Approvers = approversList.ToArray();
+
+                    dynamic versions = WexflowServer.WexflowEngine.GetVersions(record.GetDbId());
+                    var versionsList = new List<Contracts.Version>();
+                    foreach (var version in versions)
+                    {
+                        var v = new Contracts.Version
+                        {
+                            Id = version.GetDbId(),
+                            RecordId = version.RecordId,
+                            FilePath = version.FilePath,
+                            FileName = Path.GetFileName(version.FilePath),
+                            CreatedOn = version.CreatedOn.ToString(WexflowServer.Config["DateTimeFormat"]),
+                            FileSize = GetFileSize(version.FilePath)
+                        };
+                        versionsList.Add(v);
+                    }
+                    r.Versions = versionsList.ToArray();
+                    recordsList.Add(r);
+                }
+
+                var recordsStr = JsonConvert.SerializeObject(recordsList.ToArray());
                 var recordsBytes = Encoding.UTF8.GetBytes(recordsStr);
 
                 return new Response
@@ -5109,18 +4986,15 @@ namespace Wexflow.Server
         {
             Get(GetPattern("has-notifications"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
-
-                dynamic assignedToUsername = Request.Query["a"].ToString();
-                Core.Db.User assignedTo = WexflowServer.WexflowEngine.GetUser(assignedToUsername);
-
-                var res = false;
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
-                if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                var user = GetAuthenticatedUser(Context);
+                if (user == null)
                 {
-                    res = WexflowServer.WexflowEngine.HasNotifications(assignedTo.GetDbId());
+                    return Nancy.HttpStatusCode.Unauthorized;
                 }
+
+                string assignedToUsername = Request.Query["a"].ToString();
+                Core.Db.User assignedTo = WexflowServer.WexflowEngine.GetUser(assignedToUsername);
+                var res = assignedTo != null && WexflowServer.WexflowEngine.HasNotifications(assignedTo.GetDbId());
 
                 var resStr = JsonConvert.SerializeObject(res);
                 var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -5142,16 +5016,15 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var res = false;
-                    var username = Context.CurrentUser.Identity.Name;
-
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
                     {
-                        var json = RequestStream.FromStream(Request.Body).AsString();
-                        var notificationIds = JsonConvert.DeserializeObject<string[]>(JArray.Parse(json).ToString());
-                        res = WexflowServer.WexflowEngine.MarkNotificationsAsRead(notificationIds);
+                        return Nancy.HttpStatusCode.Unauthorized;
                     }
+
+                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var notificationIds = JsonConvert.DeserializeObject<string[]>(JArray.Parse(json).ToString());
+                    var res = WexflowServer.WexflowEngine.MarkNotificationsAsRead(notificationIds);
 
                     var resStr = JsonConvert.SerializeObject(res);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -5187,16 +5060,15 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var res = false;
-                    var username = Context.CurrentUser.Identity.Name;
-
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
                     {
-                        var json = RequestStream.FromStream(Request.Body).AsString();
-                        var notificationIds = JsonConvert.DeserializeObject<string[]>(JArray.Parse(json).ToString());
-                        res = WexflowServer.WexflowEngine.MarkNotificationsAsUnread(notificationIds);
+                        return Nancy.HttpStatusCode.Unauthorized;
                     }
+
+                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var notificationIds = JsonConvert.DeserializeObject<string[]>(JArray.Parse(json).ToString());
+                    var res = WexflowServer.WexflowEngine.MarkNotificationsAsUnread(notificationIds);
 
                     var resStr = JsonConvert.SerializeObject(res);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -5232,17 +5104,15 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var res = false;
-
-                    var username = Context.CurrentUser.Identity.Name;
-
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
                     {
-                        var json = RequestStream.FromStream(Request.Body).AsString();
-                        var notificationIds = JsonConvert.DeserializeObject<string[]>(JArray.Parse(json).ToString());
-                        res = WexflowServer.WexflowEngine.DeleteNotifications(notificationIds);
+                        return Nancy.HttpStatusCode.Unauthorized;
                     }
+
+                    var json = RequestStream.FromStream(Request.Body).AsString();
+                    var notificationIds = JsonConvert.DeserializeObject<string[]>(JArray.Parse(json).ToString());
+                    var res = WexflowServer.WexflowEngine.DeleteNotifications(notificationIds);
 
                     var resStr = JsonConvert.SerializeObject(res);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -5276,16 +5146,18 @@ namespace Wexflow.Server
         {
             Get(GetPattern("search-notifications"), args =>
             {
-                var username = Context.CurrentUser.Identity.Name;
+                var user = GetAuthenticatedUser(Context);
+                if (!IsAdmin(user))
+                {
+                    return Nancy.HttpStatusCode.Unauthorized;
+                }
 
-                dynamic assignedToUsername = Request.Query["a"].ToString();
+                string assignedToUsername = Request.Query["a"].ToString();
                 Core.Db.User assignedTo = WexflowServer.WexflowEngine.GetUser(assignedToUsername);
-                dynamic keyword = Request.Query["s"].ToString();
+                string keyword = Request.Query["s"].ToString();
 
                 var notifications = Array.Empty<Contracts.Notification>();
-
-                var user = WexflowServer.WexflowEngine.GetUser(username);
-                if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                if (assignedTo != null)
                 {
                     dynamic notificationsArray = WexflowServer.WexflowEngine.GetNotifications(assignedTo.GetDbId(), keyword);
                     var notificationList = new List<Contracts.Notification>();
@@ -5321,10 +5193,6 @@ namespace Wexflow.Server
         /// <summary>
         /// Notifies a user.
         /// </summary>
-        /// <param name="assignedBy">Assigned by.</param>
-        /// <param name="assignedTo">Assigned to.</param>
-        /// <param name="message">Message.</param>
-        /// <returns>Result.</returns>
         private bool NotifyUser(Core.Db.User assignedBy, Core.Db.User assignedTo, string message)
         {
             var res = false;
@@ -5369,18 +5237,16 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var res = false;
-
-                    var username = Context.CurrentUser.Identity.Name;
-
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
                     {
-                        dynamic assignedToUsername = Request.Query["a"].ToString();
-                        dynamic message = Request.Query["m"].ToString();
-                        dynamic assignedTo = WexflowServer.WexflowEngine.GetUser(assignedToUsername);
-                        res = NotifyUser(user, assignedTo, message);
+                        return Nancy.HttpStatusCode.Unauthorized;
                     }
+
+                    string assignedToUsername = Request.Query["a"].ToString();
+                    string message = Request.Query["m"].ToString();
+                    var assignedTo = WexflowServer.WexflowEngine.GetUser(assignedToUsername);
+                    var res = NotifyUser(user, assignedTo, message);
 
                     var resStr = JsonConvert.SerializeObject(res);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);
@@ -5408,7 +5274,7 @@ namespace Wexflow.Server
         }
 
         /// <summary>
-        /// Notifies a user.
+        /// Notifies approvers.
         /// </summary>
         private void NotifyApprovers()
         {
@@ -5416,22 +5282,21 @@ namespace Wexflow.Server
             {
                 try
                 {
-                    var res = true;
-
-                    var username = Context.CurrentUser.Identity.Name;
-
-                    var user = WexflowServer.WexflowEngine.GetUser(username);
-                    if ((user.UserProfile == Core.Db.UserProfile.SuperAdministrator || user.UserProfile == Core.Db.UserProfile.Administrator))
+                    var user = GetAuthenticatedUser(Context);
+                    if (!IsAdmin(user))
                     {
-                        dynamic recordId = Request.Query["r"].ToString();
-                        dynamic message = Request.Query["m"].ToString();
+                        return Nancy.HttpStatusCode.Unauthorized;
+                    }
 
-                        dynamic approvers = WexflowServer.WexflowEngine.GetApprovers(recordId);
-                        foreach (var approver in approvers)
-                        {
-                            dynamic approverUser = WexflowServer.WexflowEngine.GetUserById(approver.UserId);
-                            res &= NotifyUser(user, approverUser, message);
-                        }
+                    var res = true;
+                    string recordId = Request.Query["r"].ToString();
+                    string message = Request.Query["m"].ToString();
+
+                    var approvers = WexflowServer.WexflowEngine.GetApprovers(recordId);
+                    foreach (var approver in approvers)
+                    {
+                        var approverUser = WexflowServer.WexflowEngine.GetUserById(approver.UserId);
+                        res &= NotifyUser(user, approverUser, message);
                     }
 
                     var resStr = JsonConvert.SerializeObject(res);

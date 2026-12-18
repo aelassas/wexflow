@@ -453,7 +453,7 @@
 
                 window.Common.get(uri + "/user?username=" + encodeURIComponent(selectedUsername),
                     function (u) {
-                        window.Common.post(uri + "/delete-user?username=" + encodeURIComponent(selectedUsername) + "&password=" + encodeURIComponent(u.Password),
+                        window.Common.post(uri + "/delete-user",
                             function (val) {
                                 if (val === true) {
                                     window.Common.toastSuccess(language.get("toast-user-deleted"));
@@ -464,7 +464,11 @@
                                     window.Common.toastError(language.get("toast-user-delete-error"));
                                 }
                             },
-                            function () { }, "");
+                            function () { },
+                            {
+                                username: selectedUsername,
+                                password: oldPasswordText.value
+                            });
                     },
                     function () { });
             }
@@ -512,7 +516,7 @@
                                         window.Common.toastInfo(language.get("toast-email-error"));
                                     } else {
                                         window.Common.post(
-                                            uri + "/insert-user?username=" + encodeURIComponent(username) + "&password=" + encodeURIComponent(password) + "&up=" + up + "&email=" + encodeURIComponent(emailText.value),
+                                            uri + "/insert-user",
                                             function (val) {
                                                 if (val === true) {
                                                     window.Common.toastSuccess(language.get("toast-user-created"));
@@ -554,7 +558,13 @@
                                                     window.Common.toastError(language.get("toast-user-create-error"));
                                                 }
                                             },
-                                            function () { }, "");
+                                            function () { },
+                                            {
+                                                username: username,
+                                                password: password,
+                                                up: up,
+                                                email: emailText.value
+                                            });
                                     }
                                 }
 
@@ -588,8 +598,7 @@
                                     if (newPasswordText.value === "") {
                                         window.Common.toastInfo(language.get("toast-password"));
                                     } else {
-                                        window.Common.post(uri + "/verify-password?username=" + encodeURIComponent(txtUsername.value) + "&p=" + encodeURIComponent(newPasswordText.value),
-                                            null,
+                                        window.Common.post(uri + "/verify-password",
                                             (res) => {
                                                 if (res === false) {
                                                     window.Common.toastInfo(language.get("toast-password-incorrect"));
@@ -597,6 +606,13 @@
                                                     updateUsernameAndPassword();
                                                 }
                                             },
+                                            function () {
+                                                window.Common.toastInfo(language.get("toast-password-incorrect"));
+                                            },
+                                            {
+                                                username: txtUsername.value,
+                                                password: newPasswordText.value
+                                            }
                                         );
 
                                     }
@@ -614,90 +630,112 @@
 
             } else {
                 window.Common.get(uri + "/user?username=" + encodeURIComponent(selectedUsername),
-                    async function (u) {
-                        window.Common.post(uri + "/verify-password?username=" + encodeURIComponent(txtUsername.value) + "&p=" + encodeURIComponent(oldPasswordText.value),
-                            (res) => {
-                                if (u.UserProfile === 0 && res === false) {
-                                    window.Common.toastInfo(language.get("toast-old-password-incorrect"));
+                    function (u) {
+                        const applyPasswordUpdate = function () {
+                            if (newPasswordText.value !== confirmPasswordText.value) {
+                                window.Common.toastInfo(language.get("toast-new-password-error"));
+                            } else if (newPasswordText.value === "" || confirmPasswordText.value === "") {
+                                window.Common.toastInfo(language.get("toast-new-password"));
+                            } else {
+                                let newPassword = newPasswordText.value;
+                                let up = parseInt(getSelectedProfile());
+
+                                if (txtUsername.value === "") {
+                                    window.Common.toastInfo(language.get("toast-username"));
+                                } else if (emailText.value === "" || validateEmail(emailText.value) === false) {
+                                    window.Common.toastInfo(language.get("toast-email-error"));
+                                } else if (up === -1) {
+                                    window.Common.toastInfo(language.get("toast-userprofile"));
                                 } else {
-                                    if (newPasswordText.value !== confirmPasswordText.value) {
-                                        window.Common.toastInfo(language.get("toast-new-password-error"));
-                                    } else if (newPasswordText.value === "" || confirmPasswordText.value === "") {
-                                        window.Common.toastInfo(language.get("toast-new-password"));
-                                    } else {
-                                        let newPassword = newPasswordText.value;
-                                        let up = getSelectedProfile();
+                                    window.Common.get(uri + "/user?username=" + encodeURIComponent(txtUsername.value),
+                                        function (existingUser) {
+                                            if (typeof existingUser !== "undefined" &&
+                                                existingUser !== null &&
+                                                existingUser.Username !== selectedUsername) {
+                                                window.Common.toastInfo(language.get("toast-username-exists"));
+                                            } else {
 
-                                        if (txtUsername.value === "") {
-                                            window.Common.toastInfo(language.get("toast-username"));
-                                        } else if (emailText.value === "" || validateEmail(emailText.value) === false) {
-                                            window.Common.toastInfo(language.get("toast-email-error"));
-                                        } else if (up === -1) {
-                                            window.Common.toastInfo(language.get("toast-userprofile"));
-                                        } else {
-                                            window.Common.get(uri + "/user?username=" + encodeURIComponent(txtUsername.value),
-                                                function (u) {
-                                                    if (typeof u !== "undefined" &&
-                                                        u !== null &&
-                                                        u.Username !== selectedUsername) {
-                                                        window.Common.toastInfo(language.get("toast-username-exists"));
-                                                    } else {
+                                                window.Common.post(uri + "/update-user",
+                                                    function (val) {
+                                                        if (val === true) {
+                                                            window.Common.get(uri + "/user?username=" + encodeURIComponent(txtUsername.value),
+                                                                function (user) {
+                                                                    if (selectedUsername === logedinUser) {
+                                                                        window.deleteUser();
+                                                                        window.authorize(txtUsername.value, user.Password, user.UserProfile);
 
-                                                        window.Common.post(uri + "/update-user?userId=" + selectedUserId + "&username=" + encodeURIComponent(txtUsername.value) + "&password=" + encodeURIComponent(newPassword) + "&up=" + up + "&email=" + encodeURIComponent(emailText.value),
-                                                            function (val) {
-                                                                if (val === true) {
-                                                                    window.Common.get(uri + "/user?username=" + encodeURIComponent(txtUsername.value),
-                                                                        function (user) {
-                                                                            if (selectedUsername === logedinUser) {
-                                                                                window.deleteUser();
-                                                                                window.authorize(txtUsername.value, user.Password, user.UserProfile);
+                                                                        btnLogout.innerHTML = "Logout (" + txtUsername.value + ")";
+                                                                    }
 
-                                                                                btnLogout.innerHTML = "Logout (" + txtUsername.value + ")";
-                                                                            }
+                                                                    selectedUsernameTd.innerHTML = txtUsername.value;
 
-                                                                            selectedUsernameTd.innerHTML = txtUsername.value;
+                                                                    if (logedinUser === selectedUsername) {
+                                                                        logedinUser = txtUsername.value;
+                                                                    }
 
-                                                                            if (logedinUser === selectedUsername) {
-                                                                                logedinUser = txtUsername.value;
-                                                                            }
+                                                                    selectedUsername = txtUsername.value;
 
-                                                                            selectedUsername = txtUsername.value;
+                                                                    trId.style.display = "table-row";
+                                                                    trCreatedOn.style.display = "table-row";
+                                                                    trModifiedOn.style.display = "table-row";
+                                                                    txtId.value = user.Id;
+                                                                    //txtCreatedOn.value = window.Common.formatDate(new Date(user.CreatedOn));
+                                                                    txtCreatedOn.value = user.CreatedOn;
+                                                                    //txtModifiedOn.value = window.Common.formatDate(new Date(user.ModifiedOn));
+                                                                    txtModifiedOn.value = user.ModifiedOn;
 
-                                                                            trId.style.display = "table-row";
-                                                                            trCreatedOn.style.display = "table-row";
-                                                                            trModifiedOn.style.display = "table-row";
-                                                                            txtId.value = user.Id;
-                                                                            //txtCreatedOn.value = window.Common.formatDate(new Date(user.CreatedOn));
-                                                                            txtCreatedOn.value = user.CreatedOn;
-                                                                            //txtModifiedOn.value = window.Common.formatDate(new Date(user.ModifiedOn));
-                                                                            txtModifiedOn.value = user.ModifiedOn;
+                                                                    if (logedinUser !== selectedUsername && user.UserProfile === 0) {
+                                                                        slctProfile.disabled = true;
+                                                                        saveAction.style.display = "none";
+                                                                        txtUsername.disabled = true;
+                                                                        emailText.disabled = true;
+                                                                        changePass.style.display = "none";
+                                                                    }
 
-                                                                            if (logedinUser !== selectedUsername && user.UserProfile === 0) {
-                                                                                slctProfile.disabled = true;
-                                                                                saveAction.style.display = "none";
-                                                                                txtUsername.disabled = true;
-                                                                                emailText.disabled = true;
-                                                                                changePass.style.display = "none";
-                                                                            }
-
-                                                                            window.Common.toastSuccess(language.get("toast-user-updated"));
-                                                                        },
-                                                                        function () { });
-                                                                } else {
-                                                                    window.Common.toastError(language.get("toast-user-update-error"));
-                                                                }
-                                                            },
-                                                            function () { }, "");
-                                                    }
-                                                },
-                                                function () { }
-                                            );
-                                        }
-
-                                    }
+                                                                    window.Common.toastSuccess(language.get("toast-user-updated"));
+                                                                },
+                                                                function () { });
+                                                        } else {
+                                                            window.Common.toastError(language.get("toast-user-update-error"));
+                                                        }
+                                                    },
+                                                    function () { },
+                                                    {
+                                                        userId: selectedUserId,
+                                                        username: txtUsername.value,
+                                                        password: newPassword,
+                                                        up: up,
+                                                        email: emailText.value
+                                                    });
+                                            }
+                                        },
+                                        function () { }
+                                    );
                                 }
-                            },
-                        );
+
+                            }
+                        };
+
+                        if (u.UserProfile === 0) {
+                            window.Common.post(uri + "/verify-password",
+                                function (res) {
+                                    if (res === false) {
+                                        window.Common.toastInfo(language.get("toast-old-password-incorrect"));
+                                    } else {
+                                        applyPasswordUpdate();
+                                    }
+                                },
+                                function () {
+                                    window.Common.toastInfo(language.get("toast-old-password-incorrect"));
+                                },
+                                {
+                                    username: selectedUsername,
+                                    password: oldPasswordText.value
+                                }
+                            );
+                        } else {
+                            applyPasswordUpdate();
+                        }
 
                     },
                     function () { });
@@ -709,7 +747,7 @@
     function updateUsernameAndPassword() {
         let up = parseInt(getSelectedProfile());
 
-        window.Common.post(uri + "/update-username-email-user-profile?userId=" + selectedUserId + "&username=" + encodeURIComponent(txtUsername.value) + "&email=" + encodeURIComponent(emailText.value) + "&up=" + up,
+        window.Common.post(uri + "/update-username-email-user-profile",
             function (val) {
                 if (val === true) {
                     window.Common.get(uri + "/user?username=" + encodeURIComponent(txtUsername.value),
@@ -758,7 +796,13 @@
                     window.Common.toastError(language.get("toast-user-update-error"));
                 }
             },
-            function () { }, "");
+            function () { },
+            {
+                userId: selectedUserId,
+                username: txtUsername.value,
+                email: emailText.value,
+                up: up
+            });
     }
 
     function getSelectedProfile() {

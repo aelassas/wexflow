@@ -42,12 +42,6 @@ namespace Wexflow.Server
             {
                 var path = context.Request.Path.Value;
 
-                if (string.Equals(path, "/", StringComparison.OrdinalIgnoreCase))
-                {
-                    context.Response.Redirect("/admin");
-                    return;
-                }
-
                 if (string.Equals(path, "/swagger", StringComparison.OrdinalIgnoreCase))
                 {
                     context.Response.Redirect("/swagger-ui");
@@ -84,13 +78,13 @@ namespace Wexflow.Server
             app.UseDefaultFiles(new DefaultFilesOptions
             {
                 FileProvider = fileProvider,
-                RequestPath = "/admin"
+                RequestPath = ""
             });
             app.UseStaticFiles(new StaticFileOptions
             {
                 FileProvider = fileProvider,
                 ContentTypeProvider = extensionProvider,
-                RequestPath = "/admin"
+                RequestPath = ""
             });
 
             // swagger

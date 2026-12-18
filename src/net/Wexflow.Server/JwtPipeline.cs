@@ -12,10 +12,14 @@ namespace Wexflow.Server
             var root = $"/{WexflowService.ROOT.Trim('/')}";
             if (root == "/") root = "";
 
+            var isApiRequest = !string.IsNullOrEmpty(root) &&
+                (string.Equals(path, root, StringComparison.OrdinalIgnoreCase) ||
+                 path.StartsWith($"{root}/", StringComparison.OrdinalIgnoreCase));
+
             if (
                 string.IsNullOrEmpty(path) ||
                 Regex.IsMatch(path, "^/swagger", RegexOptions.IgnoreCase) ||
-                Regex.IsMatch(path, "^/admin", RegexOptions.IgnoreCase) ||
+                !isApiRequest ||
                 string.Equals(path, $"{root}/hello", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(path, $"{root}/login", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(path, $"{root}/logout", StringComparison.OrdinalIgnoreCase) ||

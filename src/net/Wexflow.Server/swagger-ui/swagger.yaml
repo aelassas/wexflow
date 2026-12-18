@@ -48,6 +48,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /entries-count-by-date:
     get:
       tags:
@@ -72,6 +75,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /search-entries-by-page-order-by:
     get:
@@ -113,6 +119,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /entry-status-date-min:
     get:
       tags:
@@ -122,6 +131,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /entry-status-date-max:
     get:
       tags:
@@ -130,6 +142,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /entry-logs:
     get:
@@ -145,6 +160,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /entry:
     get:
@@ -165,6 +183,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /upload-version:
     post:
@@ -190,6 +211,12 @@ paths:
         200:
           description: successful operation
           content: {}
+        400:
+          description: bad request
+          content: {}
+        401:
+          description: unauthorized
+          content: {}
   /download-file:
     get:
       tags:
@@ -205,6 +232,15 @@ paths:
         200:
           description: successful operation
           content: {}
+        400:
+          description: bad request
+          content: {}
+        401:
+          description: unauthorized
+          content: {}
+        404:
+          description: not found
+          content: {}
   /delete-temp-version-file:
     post:
       tags:
@@ -219,6 +255,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /delete-temp-version-files:
     post:
@@ -236,6 +275,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
       x-codegen-request-body-name: body
   /save-record:
     post:
@@ -252,6 +294,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
       x-codegen-request-body-name: body
   /delete-records:
@@ -272,6 +317,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
       x-codegen-request-body-name: body
   /search-records:
     get:
@@ -288,6 +336,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /records-created-by:
     get:
       tags:
@@ -302,6 +353,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /search-records-created-by-or-assigned-to:
     get:
@@ -328,6 +382,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /search:
     get:
       tags:
@@ -342,6 +399,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /search-approval-workflows:
     get:
@@ -358,6 +418,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /workflow:
     get:
       tags:
@@ -372,6 +435,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /job:
     get:
@@ -393,6 +459,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /jobs:
     get:
       tags:
@@ -407,6 +476,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /start:
     post:
@@ -423,6 +495,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /start-with-variables:
     post:
       tags:
@@ -438,6 +513,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
       x-codegen-request-body-name: body
   /stop:
@@ -460,6 +538,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /suspend:
     post:
       tags:
@@ -479,6 +560,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /resume:
     post:
@@ -500,6 +584,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /approve:
     post:
       tags:
@@ -519,6 +606,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /reject:
     post:
@@ -540,6 +630,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /tasks/{id}:
     get:
       tags:
@@ -556,6 +649,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /xml/{id}:
     get:
@@ -574,6 +670,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /json/{id}:
     get:
       tags:
@@ -591,6 +690,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /task-names:
     get:
       tags:
@@ -599,6 +701,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /search-task-names:
     get:
@@ -614,6 +719,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /settings/{taskName}:
     get:
@@ -631,6 +739,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /task-to-xml:
     post:
       tags:
@@ -646,6 +757,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
       x-codegen-request-body-name: body
   /is-workflow-id-valid/{id}:
@@ -665,6 +779,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /is-cron-expression-valid:
     get:
       tags:
@@ -680,11 +797,14 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /is-period-valid/{period}:
     get:
       tags:
       - Designer
-      summary: Checks if a workflow id is valid
+      summary: Checks if a workflow period is valid
       parameters:
       - name: period
         in: path
@@ -695,6 +815,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /is-xml-workflow-valid:
     post:
@@ -712,6 +835,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
       x-codegen-request-body-name: body
   /workflow-id:
     get:
@@ -721,6 +847,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /save-xml:
     post:
@@ -737,6 +866,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
       x-codegen-request-body-name: body
   /save:
@@ -755,12 +887,15 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
       x-codegen-request-body-name: body
   /disable/{id}:
     post:
       tags:
       - Designer
-      summary: Disables a workdlow
+      summary: Disables a workflow
       parameters:
       - name: id
         in: path
@@ -773,11 +908,14 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /enable/{id}:
     post:
       tags:
       - Designer
-      summary: Enables a workdlow
+      summary: Enables a workflow
       parameters:
       - name: id
         in: path
@@ -789,6 +927,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /upload:
     post:
@@ -808,6 +949,12 @@ paths:
         200:
           description: successful operation
           content: {}
+        400:
+          description: bad request
+          content: {}
+        401:
+          description: unauthorized
+          content: {}
   /delete:
     post:
       tags:
@@ -822,6 +969,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /delete-workflows:
     post:
@@ -839,6 +989,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
       x-codegen-request-body-name: body
   /graph/{id}:
     get:
@@ -851,10 +1004,14 @@ paths:
         description: Workflow id
         required: true
         schema:
-          type: string
+          type: integer
+          format: int64
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /graph-xml/{id}:
     get:
@@ -867,10 +1024,14 @@ paths:
         description: Workflow id
         required: true
         schema:
-          type: string
+          type: integer
+          format: int64
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /graph-blockly/{id}:
     get:
@@ -883,10 +1044,14 @@ paths:
         description: Workflow id
         required: true
         schema:
-          type: string
+          type: integer
+          format: int64
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /history-entries-count-by-date:
     get:
@@ -912,6 +1077,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /search-history-entries-by-page-order-by:
     get:
@@ -953,6 +1121,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /history-entry-status-date-min:
     get:
       tags:
@@ -962,6 +1133,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /history-entry-status-date-max:
     get:
       tags:
@@ -970,6 +1144,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /history-entry-logs:
     get:
@@ -986,26 +1163,35 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /verify-password:
     post:
       tags:
       - Users
       summary: Verifies user's password
-      parameters:
-      - name: username
-        in: query
-        description: Username
-        schema:
-          type: string
-      - name: p
-        in: query
-        description: Password
-        schema:
-          type: string
+      requestBody:
+        description: Payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/verifyPassword'
+        required: true
       responses:
         200:
           description: successful operation
           content: {}
+        400:
+          description: bad request
+          content: {}
+        401:
+          description: unauthorized
+          content: {}
+        429:
+          description: too many requests
+          content: {}
+      x-codegen-request-body-name: body
   /user:
     get:
       tags:
@@ -1020,6 +1206,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /search-users:
     get:
@@ -1041,6 +1230,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /non-restricted-users:
     get:
       tags:
@@ -1050,133 +1242,117 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /insert-user:
     post:
       tags:
       - Users
       summary: Inserts a user
-      parameters:
-      - name: username
-        in: query
-        description: Username
-        schema:
-          type: string
-      - name: password
-        in: query
-        description: Password
-        schema:
-          type: string
-      - name: up
-        in: query
-        description: User profile (From 0 to 2)
-        schema:
-          type: number
-      - name: email
-        in: query
-        description: Email
-        schema:
-          type: string
+      requestBody:
+        description: Payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/insertUser'
+        required: true
       responses:
         200:
           description: successful operation
           content: {}
+        400:
+          description: bad request
+          content: {}
+        401:
+          description: unauthorized
+          content: {}
+      x-codegen-request-body-name: body
   /update-user:
     post:
       tags:
       - Users
       summary: Updates a user
-      parameters:
-      - name: userId
-        in: query
-        description: User id
-        schema:
-          type: string
-      - name: username
-        in: query
-        description: Username
-        schema:
-          type: string
-      - name: password
-        in: query
-        description: Password
-        schema:
-          type: string
-      - name: up
-        in: query
-        description: User profile (From 0 to 2)
-        schema:
-          type: number
-      - name: email
-        in: query
-        description: Email
-        schema:
-          type: string
+      requestBody:
+        description: Payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/updateUser'
+        required: true
       responses:
         200:
           description: successful operation
           content: {}
+        400:
+          description: bad request
+          content: {}
+        401:
+          description: unauthorized
+          content: {}
+        404:
+          description: not found
+          content: {}
+      x-codegen-request-body-name: body
   /update-username-email-user-profile:
     post:
       tags:
       - Users
       summary: Updates the username, the email and the user profile of a user
-      parameters:
-      - name: userId
-        in: query
-        description: User id
-        schema:
-          type: string
-      - name: username
-        in: query
-        description: Username
-        schema:
-          type: string
-      - name: password
-        in: query
-        description: Password
-        schema:
-          type: string
-      - name: up
-        in: query
-        description: User profile (From 0 to 2)
-        schema:
-          type: number
-      - name: email
-        in: query
-        description: Email
-        schema:
-          type: string
+      requestBody:
+        description: Payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/updateUsernameAndEmailAndUserProfile'
+        required: true
       responses:
         200:
           description: successful operation
           content: {}
+        400:
+          description: bad request
+          content: {}
+        401:
+          description: unauthorized
+          content: {}
+        404:
+          description: not found
+          content: {}
+      x-codegen-request-body-name: body
   /delete-user:
     post:
       tags:
       - Users
       summary: Deletes a user
-      parameters:
-      - name: username
-        in: query
-        description: Username
-        schema:
-          type: string
-      - name: password
-        in: query
-        description: Password
-        schema:
-          type: string
+      requestBody:
+        description: Payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/deleteUser'
+        required: true
       responses:
         200:
           description: successful operation
           content: {}
+        400:
+          description: bad request
+          content: {}
+        401:
+          description: unauthorized
+          content: {}
+        404:
+          description: not found
+          content: {}
+      x-codegen-request-body-name: body
   /reset-password:
     post:
       tags:
       - Users
-      summary: Resets a password
+      summary: Initiates a password reset by emailing a single-use confirmation link
       parameters:
-      - name: username
+      - name: u
         in: query
         description: Username
         schema:
@@ -1185,6 +1361,32 @@ paths:
         200:
           description: successful operation
           content: {}
+        429:
+          description: too many requests
+          content: {}
+  /confirm-password-reset:
+    post:
+      tags:
+      - Users
+      summary: Completes a password reset using a single-use token
+      requestBody:
+        description: Payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/confirmPasswordReset'
+        required: true
+      responses:
+        200:
+          description: successful operation
+          content: {}
+        400:
+          description: bad request
+          content: {}
+        429:
+          description: too many requests
+          content: {}
+      x-codegen-request-body-name: body
   /search-admins:
     get:
       tags:
@@ -1205,6 +1407,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /user-workflows:
     get:
       tags:
@@ -1219,6 +1424,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /save-user-workflows:
     post:
@@ -1236,6 +1444,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
       x-codegen-request-body-name: body
   /has-notifications:
     get:
@@ -1251,6 +1462,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
   /mark-notifications-as-read:
     post:
@@ -1269,6 +1483,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
       x-codegen-request-body-name: body
   /mark-notifications-as-unread:
@@ -1289,6 +1506,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
       x-codegen-request-body-name: body
   /delete-notifications:
     post:
@@ -1307,6 +1527,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
       x-codegen-request-body-name: body
   /search-notifications:
@@ -1329,6 +1552,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /notify:
     post:
       tags:
@@ -1349,6 +1575,9 @@ paths:
         200:
           description: successful operation
           content: {}
+        401:
+          description: unauthorized
+          content: {}
   /notify-approvers:
     post:
       tags:
@@ -1368,6 +1597,9 @@ paths:
       responses:
         200:
           description: successful operation
+          content: {}
+        401:
+          description: unauthorized
           content: {}
 components:
   schemas:
@@ -1420,6 +1652,89 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/userWorkflow'
+    verifyPassword:
+      type: object
+      required:
+      - username
+      - password
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+    insertUser:
+      type: object
+      required:
+      - username
+      - password
+      - up
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+        up:
+          type: integer
+          description: User profile (From 0 to 2)
+        email:
+          type: string
+    updateUser:
+      type: object
+      required:
+      - userId
+      - up
+      properties:
+        userId:
+          type: string
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+        up:
+          type: integer
+          description: User profile (From 0 to 2)
+        email:
+          type: string
+    updateUsernameAndEmailAndUserProfile:
+      type: object
+      required:
+      - userId
+      - up
+      properties:
+        userId:
+          type: string
+        username:
+          type: string
+        email:
+          type: string
+        up:
+          type: integer
+          description: User profile (From 0 to 2)
+    deleteUser:
+      type: object
+      required:
+      - username
+      - password
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+    confirmPasswordReset:
+      type: object
+      required:
+      - token
+      - newPassword
+      properties:
+        token:
+          type: string
+        newPassword:
+          type: string
+          format: password
     attribute:
       type: object
       properties:

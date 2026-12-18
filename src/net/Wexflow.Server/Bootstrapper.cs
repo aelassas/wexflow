@@ -98,7 +98,7 @@ namespace Wexflow.Server
 
             conventions.StaticContentsConventions.Add((ctx, rootPath) =>
             {
-                const string mountPath = "/admin";
+                const string mountPath = "/";
                 var requestPath = ctx.Request.Path;
 
                 if (!requestPath.StartsWith(mountPath, StringComparison.OrdinalIgnoreCase))
