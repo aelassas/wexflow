@@ -49,8 +49,11 @@ namespace Wexflow.Server.Tests
         public HttpClient Client { get; private set; }
         public string AdminToken { get; private set; }
 
-        public WexflowServiceFixture()
+        private readonly IDictionary<string, string> _configOverrides;
+
+        public WexflowServiceFixture(IDictionary<string, string> configOverrides = null)
         {
+            _configOverrides = configOverrides;
             TempRoot = Path.Combine(Path.GetTempPath(), "WexflowServiceTests_" + Guid.NewGuid().ToString("N"));
             WorkflowsFolder = Path.Combine(TempRoot, "Workflows");
             RecordsFolder = Path.Combine(TempRoot, "Records");
@@ -152,6 +155,14 @@ namespace Wexflow.Server.Tests
                 ["ResetWindowMinutes"] = "30",
                 ["ResetTokenLifetimeMinutes"] = "30"
             };
+
+            if (_configOverrides != null)
+            {
+                foreach (var kvp in _configOverrides)
+                {
+                    settings[kvp.Key] = kvp.Value;
+                }
+            }
 
             var config = new ConfigurationBuilder()
                 .AddInMemoryCollection(settings)
@@ -374,6 +385,24 @@ namespace Wexflow.Server.Tests
         }
 
         [TestMethod]
+        public async Task StaticFile_AdminIndexAndSwaggerUi_AreAccessibleWithoutAuth()
+        {
+            using (var adminResp = await _fx.Client.GetAsync("/index.html"))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, adminResp.StatusCode);
+                var html = await adminResp.Content.ReadAsStringAsync();
+                StringAssert.Contains(html, "Admin");
+            }
+
+            using (var swaggerResp = await _fx.Client.GetAsync("/swagger-ui/index.html"))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, swaggerResp.StatusCode);
+                var html = await swaggerResp.Content.ReadAsStringAsync();
+                StringAssert.Contains(html, "Swagger");
+            }
+        }
+
+        [TestMethod]
         public async Task TraceMethod_Returns405MethodNotAllowed()
         {
             using var req = new HttpRequestMessage(HttpMethod.Trace, $"/{WexflowService.ROOT}/hello");
@@ -416,6 +445,20 @@ namespace Wexflow.Server.Tests
         }
 
         [TestMethod]
+        public async Task Login_StayConnectedTrue_ReturnsTokenAndPersistentCookie()
+        {
+            using var resp = await _fx.Client.PostAsync(
+                $"/{WexflowService.ROOT}/login",
+                WexflowServiceFixture.JsonContent(new { username = _fx.SuperAdminUsername, password = _fx.SuperAdminPassword, stayConnected = true }));
+            Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+
+            var obj = JObject.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.IsFalse(string.IsNullOrWhiteSpace(obj.Value<string>("access_token")));
+            Assert.IsTrue(resp.Headers.TryGetValues("Set-Cookie", out var cookies));
+            Assert.IsTrue(cookies.Any(c => c.StartsWith(JwtHelper.AuthCookieName + "=", StringComparison.OrdinalIgnoreCase)));
+        }
+
+        [TestMethod]
         public async Task Logout_ReturnsLoggedOutTrue()
         {
             using var resp = await _fx.Client.PostAsync($"/{WexflowService.ROOT}/logout", null);
@@ -439,16 +482,24 @@ namespace Wexflow.Server.Tests
         }
 
         [TestMethod]
-        public async Task ValidateUser_ReturnsUserObjectForAuthenticatedUser()
+        public async Task ValidateUser_ReturnsUserForSelf_And401ForMismatch()
         {
-            using var req = _fx.CreateRequest(HttpMethod.Post, $"validate-user?username={_fx.SuperAdminUsername}", _fx.AdminToken);
-            using var resp = await _fx.Client.SendAsync(req);
-            Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+            using (var req = _fx.CreateRequest(HttpMethod.Post, $"validate-user?username={_fx.SuperAdminUsername}", _fx.AdminToken))
+            using (var resp = await _fx.Client.SendAsync(req))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
 
-            var user = JsonConvert.DeserializeObject<Contracts.User>(await resp.Content.ReadAsStringAsync());
-            Assert.IsNotNull(user);
-            Assert.AreEqual(_fx.SuperAdminUsername, user.Username);
-            Assert.AreEqual(Contracts.UserProfile.SuperAdministrator, user.UserProfile);
+                var user = JsonConvert.DeserializeObject<Contracts.User>(await resp.Content.ReadAsStringAsync());
+                Assert.IsNotNull(user);
+                Assert.AreEqual(_fx.SuperAdminUsername, user.Username);
+                Assert.AreEqual(Contracts.UserProfile.SuperAdministrator, user.UserProfile);
+            }
+
+            using (var badReq = _fx.CreateRequest(HttpMethod.Post, "validate-user?username=otheruser", _fx.AdminToken))
+            using (var badResp = await _fx.Client.SendAsync(badReq))
+            {
+                Assert.AreEqual(HttpStatusCode.Unauthorized, badResp.StatusCode);
+            }
         }
 
         [TestMethod]
@@ -484,7 +535,7 @@ namespace Wexflow.Server.Tests
         }
 
         [TestMethod]
-        public async Task ResetPasswordAndConfirm_InvalidTokenReturnsBadRequest()
+        public async Task ResetPasswordAndConfirm_InvalidTokenAndShortPasswordReturnBadRequest()
         {
             using (var resetResp = await _fx.Client.PostAsync($"/{WexflowService.ROOT}/reset-password?u=nonexistent_user_123", null))
             {
@@ -492,11 +543,61 @@ namespace Wexflow.Server.Tests
                 Assert.AreEqual("true", (await resetResp.Content.ReadAsStringAsync()).Trim());
             }
 
+            using (var shortResp = await _fx.Client.PostAsync(
+                $"/{WexflowService.ROOT}/confirm-password-reset",
+                WexflowServiceFixture.JsonContent(new { token = "some-token", newPassword = "short" })))
+            {
+                Assert.AreEqual(HttpStatusCode.BadRequest, shortResp.StatusCode);
+            }
+
             using (var confirmResp = await _fx.Client.PostAsync(
                 $"/{WexflowService.ROOT}/confirm-password-reset",
                 WexflowServiceFixture.JsonContent(new { token = "invalid-token", newPassword = "NewStrongPassword!2026" })))
             {
                 Assert.AreEqual(HttpStatusCode.BadRequest, confirmResp.StatusCode);
+            }
+        }
+
+        [TestMethod]
+        public async Task ConfirmPasswordReset_ValidSingleUseToken_UpdatesPasswordAndRejectsReuse()
+        {
+            var username = "reset_user_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            var oldPassword = "OldStrongPassword!2026";
+            var newPassword = "NewStrongPassword!2026";
+
+            WexflowServer.WexflowEngine.InsertUser(
+                username,
+                oldPassword,
+                Core.Db.UserProfile.Restricted,
+                $"{username}@wexflow.local");
+
+            try
+            {
+                var token = AuthRateLimiter.IssuePasswordResetToken(username);
+
+                using (var okResp = await _fx.Client.PostAsync(
+                    $"/{WexflowService.ROOT}/confirm-password-reset",
+                    WexflowServiceFixture.JsonContent(new { token, newPassword })))
+                {
+                    Assert.AreEqual(HttpStatusCode.OK, okResp.StatusCode);
+                    Assert.AreEqual("true", (await okResp.Content.ReadAsStringAsync()).Trim());
+                }
+
+                // Login with new password must succeed
+                var loginToken = await _fx.LoginAsync(username, newPassword);
+                Assert.IsFalse(string.IsNullOrWhiteSpace(loginToken));
+
+                // Token reuse must fail with 400
+                using (var reuseResp = await _fx.Client.PostAsync(
+                    $"/{WexflowService.ROOT}/confirm-password-reset",
+                    WexflowServiceFixture.JsonContent(new { token, newPassword = "AnotherStrongPassword!2026" })))
+                {
+                    Assert.AreEqual(HttpStatusCode.BadRequest, reuseResp.StatusCode);
+                }
+            }
+            finally
+            {
+                WexflowServer.WexflowEngine.DeleteUser(username, newPassword);
             }
         }
 
@@ -525,6 +626,14 @@ namespace Wexflow.Server.Tests
             using (var resp = await _fx.Client.SendAsync(req))
             {
                 Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                Assert.AreEqual("true", (await resp.Content.ReadAsStringAsync()).Trim());
+            }
+
+            using (var req = _fx.CreateRequest(HttpMethod.Get, "is-cron-expression-valid?e=invalid-cron", _fx.AdminToken))
+            using (var resp = await _fx.Client.SendAsync(req))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                Assert.AreEqual("false", (await resp.Content.ReadAsStringAsync()).Trim());
             }
 
             using (var req = _fx.CreateRequest(HttpMethod.Get, "is-period-valid/00.00:05:00", _fx.AdminToken))
@@ -534,12 +643,86 @@ namespace Wexflow.Server.Tests
                 Assert.AreEqual("true", (await resp.Content.ReadAsStringAsync()).Trim());
             }
 
+            using (var req = _fx.CreateRequest(HttpMethod.Get, "is-period-valid/not-a-timespan", _fx.AdminToken))
+            using (var resp = await _fx.Client.SendAsync(req))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                Assert.AreEqual("false", (await resp.Content.ReadAsStringAsync()).Trim());
+            }
+
             using (var req = _fx.CreateRequest(HttpMethod.Post, "is-xml-workflow-valid", _fx.AdminToken,
                 WexflowServiceFixture.JsonContent(new { xml = _sampleXml })))
             using (var resp = await _fx.Client.SendAsync(req))
             {
                 Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
                 Assert.AreEqual("true", (await resp.Content.ReadAsStringAsync()).Trim());
+            }
+
+            using (var req = _fx.CreateRequest(HttpMethod.Post, "is-xml-workflow-valid", _fx.AdminToken,
+                WexflowServiceFixture.JsonContent(new { xml = "<invalid-xml" })))
+            using (var resp = await _fx.Client.SendAsync(req))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                Assert.AreEqual("false", (await resp.Content.ReadAsStringAsync()).Trim());
+            }
+        }
+
+        [TestMethod]
+        public async Task SaveXmlWorkflow_HandlesWrongXmlAndWrongWorkflowId()
+        {
+            using (var wrongXmlReq = _fx.CreateRequest(HttpMethod.Post, "save-xml", _fx.AdminToken,
+                WexflowServiceFixture.JsonContent(new { workflowId = "99", filePath = "", xml = "<not-a-workflow />" })))
+            using (var wrongXmlResp = await _fx.Client.SendAsync(wrongXmlReq))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, wrongXmlResp.StatusCode);
+                var result = JsonConvert.DeserializeObject<SaveResult>(await wrongXmlResp.Content.ReadAsStringAsync());
+                Assert.IsNotNull(result);
+                Assert.IsFalse(result.Result);
+                Assert.IsTrue(result.WrongXml);
+            }
+
+            using (var wrongIdReq = _fx.CreateRequest(HttpMethod.Post, "save-xml", _fx.AdminToken,
+                WexflowServiceFixture.JsonContent(new { workflowId = "999", filePath = "", xml = _sampleXml })))
+            using (var wrongIdResp = await _fx.Client.SendAsync(wrongIdReq))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, wrongIdResp.StatusCode);
+                var result = JsonConvert.DeserializeObject<SaveResult>(await wrongIdResp.Content.ReadAsStringAsync());
+                Assert.IsNotNull(result);
+                Assert.IsFalse(result.Result);
+                Assert.IsTrue(result.WrongWorkflowId);
+            }
+        }
+
+        [TestMethod]
+        public async Task WorkflowEndpoints_NonexistentWorkflow_Return204NoContent()
+        {
+            const int missingId = 987654;
+
+            foreach (var url in new[]
+            {
+                $"workflow?w={missingId}",
+                $"job?w={missingId}&i=nonexistent",
+                $"xml/{missingId}",
+                $"json/{missingId}",
+                $"tasks/{missingId}",
+                $"graph-blockly/{missingId}"
+            })
+            {
+                using var req = _fx.CreateRequest(HttpMethod.Get, url, _fx.AdminToken);
+                using var resp = await _fx.Client.SendAsync(req);
+                Assert.AreEqual(HttpStatusCode.NoContent, resp.StatusCode, $"Expected 204 for GET {url}");
+            }
+
+            foreach (var url in new[]
+            {
+                $"disable/{missingId}",
+                $"enable/{missingId}",
+                $"delete?w={missingId}"
+            })
+            {
+                using var req = _fx.CreateRequest(HttpMethod.Post, url, _fx.AdminToken);
+                using var resp = await _fx.Client.SendAsync(req);
+                Assert.AreEqual(HttpStatusCode.NoContent, resp.StatusCode, $"Expected 204 for POST {url}");
             }
         }
 
@@ -598,6 +781,14 @@ namespace Wexflow.Server.Tests
                 var result = JsonConvert.DeserializeObject<SaveResult>(await saveXmlResp.Content.ReadAsStringAsync());
                 Assert.IsNotNull(result);
                 Assert.IsTrue(result.Result);
+            }
+
+            // Existing workflow id must now report false
+            using (var req = _fx.CreateRequest(HttpMethod.Get, "is-workflow-id-valid/43", _fx.AdminToken))
+            using (var resp = await _fx.Client.SendAsync(req))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                Assert.AreEqual("false", (await resp.Content.ReadAsStringAsync()).Trim());
             }
 
             // Save JSON workflow (Workflow_ExecutionGraph.json, id=43)
@@ -728,6 +919,45 @@ namespace Wexflow.Server.Tests
         }
 
         [TestMethod]
+        public async Task GraphBlockly_SequentialWorkflowWithoutExecutionGraph_ReturnsBlocklyXml()
+        {
+            const int seqId = 46;
+            var sequentialXml =
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+                $"<Workflow xmlns=\"urn:wexflow-schema\" id=\"{seqId}\" name=\"Workflow_Seq46\" description=\"Sequential\">" +
+                "<Settings>" +
+                "<Setting name=\"launchType\" value=\"trigger\" />" +
+                "<Setting name=\"enabled\" value=\"true\" />" +
+                "</Settings>" +
+                "<Tasks>" +
+                "<Task id=\"1\" name=\"Now\" description=\"Now 1\" enabled=\"true\" />" +
+                "<Task id=\"2\" name=\"Now\" description=\"Now 2\" enabled=\"true\" />" +
+                "</Tasks>" +
+                "</Workflow>";
+
+            using (var saveReq = _fx.CreateRequest(HttpMethod.Post, "save-xml", _fx.AdminToken,
+                WexflowServiceFixture.JsonContent(new { workflowId = seqId.ToString(), filePath = "", xml = sequentialXml })))
+            using (var saveResp = await _fx.Client.SendAsync(saveReq))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, saveResp.StatusCode);
+            }
+
+            try
+            {
+                using var req = _fx.CreateRequest(HttpMethod.Get, $"graph-blockly/{seqId}", _fx.AdminToken);
+                using var resp = await _fx.Client.SendAsync(req);
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                var body = JsonConvert.DeserializeObject<string>(await resp.Content.ReadAsStringAsync());
+                StringAssert.Contains(body, "<block type=\"task\"");
+            }
+            finally
+            {
+                using var delReq = _fx.CreateRequest(HttpMethod.Post, $"delete?w={seqId}", _fx.AdminToken);
+                using var _ = await _fx.Client.SendAsync(delReq);
+            }
+        }
+
+        [TestMethod]
         public async Task UploadAndDeleteWorkflows_WorkEndToEnd()
         {
             var customXml = _sampleXml.Replace("id=\"43\"", "id=\"44\"").Replace("Workflow_ExecutionGraph", "Workflow_Uploaded44");
@@ -754,6 +984,107 @@ namespace Wexflow.Server.Tests
             {
                 Assert.AreEqual(HttpStatusCode.OK, delResp.StatusCode);
                 Assert.AreEqual("true", (await delResp.Content.ReadAsStringAsync()).Trim());
+            }
+        }
+
+        [TestMethod]
+        public async Task UploadJsonWorkflow_WorksEndToEnd()
+        {
+            var jsonObj = JObject.Parse(_sampleJson);
+            jsonObj["WorkflowInfo"]["Id"] = 45;
+            jsonObj["WorkflowInfo"]["Name"] = "Workflow_UploadedJson45";
+
+            using var multipart = new MultipartFormDataContent();
+            var bytesContent = new ByteArrayContent(Encoding.UTF8.GetBytes(jsonObj.ToString()));
+            bytesContent.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            multipart.Add(bytesContent, "file", "Workflow_45.json");
+
+            using (var req = _fx.CreateRequest(HttpMethod.Post, "upload", _fx.AdminToken, multipart))
+            using (var resp = await _fx.Client.SendAsync(req))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                var body = await resp.Content.ReadAsStringAsync();
+                StringAssert.Contains(body, "45");
+            }
+
+            var wf = WexflowServer.WexflowEngine.GetWorkflow(45);
+            Assert.IsNotNull(wf);
+
+            using (var delReq = _fx.CreateRequest(HttpMethod.Post, "delete?w=45", _fx.AdminToken))
+            using (var delResp = await _fx.Client.SendAsync(delReq))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, delResp.StatusCode);
+                Assert.AreEqual("true", (await delResp.Content.ReadAsStringAsync()).Trim());
+            }
+        }
+
+        [TestMethod]
+        public async Task UploadAndUploadVersion_InvalidOrMalformedInputs_FailSafely()
+        {
+            // upload: malformed XML returns false
+            using (var multipart = new MultipartFormDataContent())
+            {
+                var content = new ByteArrayContent(Encoding.UTF8.GetBytes("<Workflow><unclosed>"));
+                content.Headers.ContentType = new MediaTypeHeaderValue("application/xml");
+                multipart.Add(content, "file", "bad.xml");
+
+                using var req = _fx.CreateRequest(HttpMethod.Post, "upload", _fx.AdminToken, multipart);
+                using var resp = await _fx.Client.SendAsync(req);
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                Assert.AreEqual("false", (await resp.Content.ReadAsStringAsync()).Trim());
+            }
+
+            // upload: malformed JSON returns false
+            using (var multipart = new MultipartFormDataContent())
+            {
+                var content = new ByteArrayContent(Encoding.UTF8.GetBytes("{not-valid-json"));
+                content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                multipart.Add(content, "file", "bad.json");
+
+                using var req = _fx.CreateRequest(HttpMethod.Post, "upload", _fx.AdminToken, multipart);
+                using var resp = await _fx.Client.SendAsync(req);
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                Assert.AreEqual("false", (await resp.Content.ReadAsStringAsync()).Trim());
+            }
+
+            // upload: whitespace filename returns 400
+            using (var multipart = new MultipartFormDataContent())
+            {
+                var content = new ByteArrayContent(Encoding.UTF8.GetBytes("<Workflow />"));
+                content.Headers.ContentType = new MediaTypeHeaderValue("application/xml");
+                content.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
+                {
+                    Name = "\"file\"",
+                    FileName = "\"   \""
+                };
+                multipart.Add(content);
+
+                using var req = _fx.CreateRequest(HttpMethod.Post, "upload", _fx.AdminToken, multipart);
+                using var resp = await _fx.Client.SendAsync(req);
+                Assert.AreEqual(HttpStatusCode.BadRequest, resp.StatusCode);
+            }
+
+            // upload-version: missing recordId returns 400
+            using (var multipart = new MultipartFormDataContent())
+            {
+                var content = new ByteArrayContent(Encoding.UTF8.GetBytes("attachment"));
+                content.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
+                multipart.Add(content, "file", "note.txt");
+
+                using var req = _fx.CreateRequest(HttpMethod.Post, "upload-version", _fx.AdminToken, multipart);
+                using var resp = await _fx.Client.SendAsync(req);
+                Assert.AreEqual(HttpStatusCode.BadRequest, resp.StatusCode);
+            }
+
+            // upload-version: missing file returns SaveResult with Result = false
+            using (var multipart = new MultipartFormDataContent())
+            {
+                using var req = _fx.CreateRequest(HttpMethod.Post, "upload-version?r=rec1", _fx.AdminToken, multipart);
+                using var resp = await _fx.Client.SendAsync(req);
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                var result = JsonConvert.DeserializeObject<SaveResult>(await resp.Content.ReadAsStringAsync());
+                Assert.IsNotNull(result);
+                Assert.IsFalse(result.Result);
             }
         }
 
@@ -847,6 +1178,19 @@ namespace Wexflow.Server.Tests
                 Assert.AreEqual(HttpStatusCode.OK, selfResp.StatusCode);
             }
 
+            using (var otherUserReq = _fx.CreateRequest(HttpMethod.Get, $"user?username={_fx.SuperAdminUsername}", userToken))
+            using (var otherUserResp = await _fx.Client.SendAsync(otherUserReq))
+            {
+                Assert.AreEqual(HttpStatusCode.Unauthorized, otherUserResp.StatusCode);
+            }
+
+            using (var otherPwdReq = _fx.CreateRequest(HttpMethod.Post, "verify-password", userToken,
+                WexflowServiceFixture.JsonContent(new { username = _fx.SuperAdminUsername, password = "wrong" })))
+            using (var otherPwdResp = await _fx.Client.SendAsync(otherPwdReq))
+            {
+                Assert.AreEqual(HttpStatusCode.Unauthorized, otherPwdResp.StatusCode);
+            }
+
             using (var selfNotifReq = _fx.CreateRequest(HttpMethod.Get, $"has-notifications?a={username}", userToken))
             using (var selfNotifResp = await _fx.Client.SendAsync(selfNotifReq))
             {
@@ -857,6 +1201,43 @@ namespace Wexflow.Server.Tests
             using (var adminOnlyResp = await _fx.Client.SendAsync(adminOnlyReq))
             {
                 Assert.AreEqual(HttpStatusCode.Unauthorized, adminOnlyResp.StatusCode);
+            }
+
+            using (var saveReq = _fx.CreateRequest(HttpMethod.Post, "save", userToken, WexflowServiceFixture.RawJsonContent(_sampleJson)))
+            using (var saveResp = await _fx.Client.SendAsync(saveReq))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, saveResp.StatusCode);
+                Assert.AreEqual("false", (await saveResp.Content.ReadAsStringAsync()).Trim());
+            }
+
+            using (var disableReq = _fx.CreateRequest(HttpMethod.Post, "disable/99999", userToken))
+            using (var disableResp = await _fx.Client.SendAsync(disableReq))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, disableResp.StatusCode);
+                Assert.AreEqual("false", (await disableResp.Content.ReadAsStringAsync()).Trim());
+            }
+
+            using (var enableReq = _fx.CreateRequest(HttpMethod.Post, "enable/99999", userToken))
+            using (var enableResp = await _fx.Client.SendAsync(enableReq))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, enableResp.StatusCode);
+                Assert.AreEqual("false", (await enableResp.Content.ReadAsStringAsync()).Trim());
+            }
+
+            // Restricted user cannot call batch delete endpoints
+            using (var delRecordsReq = _fx.CreateRequest(HttpMethod.Post, "delete-records", userToken,
+                WexflowServiceFixture.JsonContent(new[] { "nonexistent-record-id" })))
+            using (var delRecordsResp = await _fx.Client.SendAsync(delRecordsReq))
+            {
+                Assert.AreEqual(HttpStatusCode.Unauthorized, delRecordsResp.StatusCode);
+            }
+
+            using (var delWorkflowsReq = _fx.CreateRequest(HttpMethod.Post, "delete-workflows", userToken,
+                WexflowServiceFixture.JsonContent(new { WorkflowsToDelete = new[] { "nonexistent-wf-db-id" } })))
+            using (var delWorkflowsResp = await _fx.Client.SendAsync(delWorkflowsReq))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, delWorkflowsResp.StatusCode);
+                Assert.AreEqual("false", (await delWorkflowsResp.Content.ReadAsStringAsync()).Trim());
             }
 
             // SaveUserWorkflows & GetUserWorkflows
@@ -914,6 +1295,141 @@ namespace Wexflow.Server.Tests
             }
         }
 
+        [TestMethod]
+        public async Task AdministratorRbac_RestrictsSuperAdminAndUnassignedWorkflowActions()
+        {
+            var stdAdminUsername = "std_admin_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            var stdAdminPassword = "StdAdmin!Password2026";
+            const int wfId = 47;
+
+            // Create standard Administrator
+            WexflowServer.WexflowEngine.InsertUser(
+                stdAdminUsername,
+                stdAdminPassword,
+                Core.Db.UserProfile.Administrator,
+                $"{stdAdminUsername}@wexflow.local");
+
+            var stdAdmin = WexflowServer.WexflowEngine.GetUser(stdAdminUsername);
+            var superAdmin = WexflowServer.WexflowEngine.GetUser(_fx.SuperAdminUsername);
+            var wfXml = _sampleXml.Replace("id=\"43\"", $"id=\"{wfId}\"").Replace("Workflow_ExecutionGraph", "Workflow_Rbac47");
+
+            using (var saveWfReq = _fx.CreateRequest(HttpMethod.Post, "save-xml", _fx.AdminToken,
+                WexflowServiceFixture.JsonContent(new { workflowId = wfId.ToString(), filePath = "", xml = wfXml })))
+            using (var saveWfResp = await _fx.Client.SendAsync(saveWfReq))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, saveWfResp.StatusCode);
+            }
+
+            try
+            {
+                var stdAdminToken = await _fx.LoginAsync(stdAdminUsername, stdAdminPassword);
+
+                // SuperAdmin-only endpoints must return 401
+                using (var req = _fx.CreateRequest(HttpMethod.Post, "insert-user", stdAdminToken,
+                    WexflowServiceFixture.JsonContent(new { username = "blocked_u", password = "Password!2026", up = (int)Contracts.UserProfile.Restricted, email = "b@wexflow.local" })))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
+                }
+
+                using (var req = _fx.CreateRequest(HttpMethod.Post, "save-user-workflows", stdAdminToken,
+                    WexflowServiceFixture.JsonContent(new { UserId = stdAdmin.GetDbId(), UserWorkflows = Array.Empty<object>() })))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
+                }
+
+                using (var req = _fx.CreateRequest(HttpMethod.Get, $"user-workflows?u={stdAdmin.GetDbId()}", stdAdminToken))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
+                }
+
+                // Cannot promote self to SuperAdministrator or modify/delete SuperAdministrator
+                using (var req = _fx.CreateRequest(HttpMethod.Post, "update-user", stdAdminToken,
+                    WexflowServiceFixture.JsonContent(new { userId = stdAdmin.GetDbId(), username = stdAdminUsername, password = stdAdminPassword, up = (int)Contracts.UserProfile.SuperAdministrator, email = "a@wexflow.local" })))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
+                }
+
+                using (var req = _fx.CreateRequest(HttpMethod.Post, "update-username-email-user-profile", stdAdminToken,
+                    WexflowServiceFixture.JsonContent(new { userId = superAdmin.GetDbId(), username = _fx.SuperAdminUsername, email = "hacked@wexflow.local", up = (int)Contracts.UserProfile.Restricted })))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
+                }
+
+                using (var req = _fx.CreateRequest(HttpMethod.Post, "delete-user", stdAdminToken,
+                    WexflowServiceFixture.JsonContent(new { username = _fx.SuperAdminUsername, password = "wrong" })))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
+                }
+
+                // Cannot access or control unassigned workflow
+                using (var req = _fx.CreateRequest(HttpMethod.Get, $"workflow?w={wfId}", stdAdminToken))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
+                }
+
+                using (var req = _fx.CreateRequest(HttpMethod.Post, $"start?w={wfId}", stdAdminToken))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
+                }
+
+                using (var req = _fx.CreateRequest(HttpMethod.Post, $"disable/{wfId}", stdAdminToken))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                    Assert.AreEqual("false", (await resp.Content.ReadAsStringAsync()).Trim());
+                }
+
+                using (var req = _fx.CreateRequest(HttpMethod.Post, $"enable/{wfId}", stdAdminToken))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                    Assert.AreEqual("false", (await resp.Content.ReadAsStringAsync()).Trim());
+                }
+
+                var wfJson = JObject.Parse(_sampleJson);
+                wfJson["WorkflowInfo"]["Id"] = wfId;
+                using (var req = _fx.CreateRequest(HttpMethod.Post, "save", stdAdminToken, WexflowServiceFixture.RawJsonContent(wfJson.ToString())))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                    Assert.AreEqual("false", (await resp.Content.ReadAsStringAsync()).Trim());
+                }
+
+                using (var req = _fx.CreateRequest(HttpMethod.Post, $"delete?w={wfId}", stdAdminToken))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                    Assert.AreEqual("false", (await resp.Content.ReadAsStringAsync()).Trim());
+                }
+
+                // Batch delete-workflows must not delete an unassigned workflow
+                var unassignedWf = WexflowServer.WexflowEngine.GetWorkflow(wfId);
+                Assert.IsNotNull(unassignedWf);
+                using (var req = _fx.CreateRequest(HttpMethod.Post, "delete-workflows", stdAdminToken,
+                    WexflowServiceFixture.JsonContent(new { WorkflowsToDelete = new[] { unassignedWf.DbId } })))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                    Assert.IsNotNull(WexflowServer.WexflowEngine.GetWorkflow(wfId));
+                }
+            }
+            finally
+            {
+                using (var delWfReq = _fx.CreateRequest(HttpMethod.Post, $"delete?w={wfId}", _fx.AdminToken))
+                using (var _ = await _fx.Client.SendAsync(delWfReq)) { }
+
+                WexflowServer.WexflowEngine.DeleteUser(stdAdminUsername, stdAdminPassword);
+            }
+        }
+
         // ============================================================
         // Records, File Upload/Download & Path Traversal Guard
         // ============================================================
@@ -921,24 +1437,69 @@ namespace Wexflow.Server.Tests
         [TestMethod]
         public async Task RecordsAndVersionFiles_WorkAndBlockPathTraversal()
         {
-            // Path traversal attempt must return 401
-            var outsideFile = Path.Combine(Path.GetTempPath(), "outside_secret.txt");
-            using (var req = _fx.CreateRequest(HttpMethod.Get, $"download-file?p={Uri.EscapeDataString(outsideFile)}", _fx.AdminToken))
-            using (var resp = await _fx.Client.SendAsync(req))
+            var outsideFile = Path.Combine(Path.GetTempPath(), $"outside_secret_{Guid.NewGuid():N}.txt");
+            File.WriteAllText(outsideFile, "do not delete");
+
+            try
             {
-                Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
+                // DownloadFile: missing p -> 400
+                using (var req = _fx.CreateRequest(HttpMethod.Get, "download-file", _fx.AdminToken))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.BadRequest, resp.StatusCode);
+                }
+
+                // DownloadFile: outside allowed directory -> 401
+                using (var req = _fx.CreateRequest(HttpMethod.Get, $"download-file?p={Uri.EscapeDataString(outsideFile)}", _fx.AdminToken))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
+                }
+
+                // DownloadFile: nonexistent file inside allowed directory -> 404
+                var missingInside = Path.Combine(_fx.RecordsTempFolder, "does-not-exist.txt");
+                using (var req = _fx.CreateRequest(HttpMethod.Get, $"download-file?p={Uri.EscapeDataString(missingInside)}", _fx.AdminToken))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.NotFound, resp.StatusCode);
+                }
+
+                // DeleteTempVersionFile traversal guard must return false and keep file
+                using (var req = _fx.CreateRequest(HttpMethod.Post, $"delete-temp-version-file?p={Uri.EscapeDataString(outsideFile)}", _fx.AdminToken))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                    Assert.AreEqual("false", (await resp.Content.ReadAsStringAsync()).Trim());
+                    Assert.IsTrue(File.Exists(outsideFile));
+                }
+
+                // DeleteTempVersionFiles traversal guard must leave outside file intact
+                using (var req = _fx.CreateRequest(HttpMethod.Post, "delete-temp-version-files", _fx.AdminToken,
+                    WexflowServiceFixture.JsonContent(new { Versions = new[] { new { FilePath = outsideFile } } })))
+                using (var resp = await _fx.Client.SendAsync(req))
+                {
+                    Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                    Assert.IsTrue(File.Exists(outsideFile));
+                }
+            }
+            finally
+            {
+                if (File.Exists(outsideFile))
+                {
+                    File.Delete(outsideFile);
+                }
             }
 
             // UploadVersion
-            using var multipart = new MultipartFormDataContent();
-            var content = new ByteArrayContent(Encoding.UTF8.GetBytes("sample record attachment"));
-            content.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
-            multipart.Add(content, "file", "test-attachment.txt");
-
             SaveResult uploadResult;
-            using (var req = _fx.CreateRequest(HttpMethod.Post, "upload-version?r=rec1", _fx.AdminToken, multipart))
-            using (var resp = await _fx.Client.SendAsync(req))
+            using (var multipart = new MultipartFormDataContent())
             {
+                var content = new ByteArrayContent(Encoding.UTF8.GetBytes("sample record attachment"));
+                content.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
+                multipart.Add(content, "file", "test-attachment.txt");
+
+                using var req = _fx.CreateRequest(HttpMethod.Post, "upload-version?r=rec1", _fx.AdminToken, multipart);
+                using var resp = await _fx.Client.SendAsync(req);
                 Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
                 uploadResult = JsonConvert.DeserializeObject<SaveResult>(await resp.Content.ReadAsStringAsync());
                 Assert.IsNotNull(uploadResult);
@@ -961,16 +1522,32 @@ namespace Wexflow.Server.Tests
                 Assert.AreEqual("true", (await resp.Content.ReadAsStringAsync()).Trim());
             }
 
-            // DeleteTempVersionFiles (empty list)
+            // Upload second temp file & delete via DeleteTempVersionFiles (non-empty list)
+            SaveResult uploadResult2;
+            using (var multipart = new MultipartFormDataContent())
+            {
+                var content = new ByteArrayContent(Encoding.UTF8.GetBytes("batch delete attachment"));
+                content.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
+                multipart.Add(content, "file", "test-attachment-2.txt");
+
+                using var req = _fx.CreateRequest(HttpMethod.Post, "upload-version?r=rec2", _fx.AdminToken, multipart);
+                using var resp = await _fx.Client.SendAsync(req);
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                uploadResult2 = JsonConvert.DeserializeObject<SaveResult>(await resp.Content.ReadAsStringAsync());
+                Assert.IsNotNull(uploadResult2);
+                Assert.IsTrue(uploadResult2.Result);
+            }
+
             using (var req = _fx.CreateRequest(HttpMethod.Post, "delete-temp-version-files", _fx.AdminToken,
-                WexflowServiceFixture.JsonContent(new { Versions = Array.Empty<object>() })))
+                WexflowServiceFixture.JsonContent(new { Versions = new[] { new { FilePath = uploadResult2.FilePath } } })))
             using (var resp = await _fx.Client.SendAsync(req))
             {
                 Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
                 Assert.AreEqual("true", (await resp.Content.ReadAsStringAsync()).Trim());
+                Assert.IsFalse(File.Exists(uploadResult2.FilePath));
             }
 
-            // SaveRecord & SearchRecords & GetRecordsCreatedBy & SearchRecordsCreatedByOrAssignedTo & DeleteRecords
+            // SaveRecord (insert)
             var nowFormatted = DateTime.Now.ToString("dd-MM-yyyy HH:mm:ss");
             using (var req = _fx.CreateRequest(HttpMethod.Post, "save-record", _fx.AdminToken,
                 WexflowServiceFixture.JsonContent(new
@@ -1004,6 +1581,33 @@ namespace Wexflow.Server.Tests
                 Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
                 records = JsonConvert.DeserializeObject<Contracts.Record[]>(await resp.Content.ReadAsStringAsync());
                 Assert.IsTrue(records.Length > 0);
+            }
+
+            // SaveRecord (update existing record)
+            var existingRecord = records[0];
+            using (var req = _fx.CreateRequest(HttpMethod.Post, "save-record", _fx.AdminToken,
+                WexflowServiceFixture.JsonContent(new
+                {
+                    Id = existingRecord.Id,
+                    Name = "IntegrationTestRecord",
+                    Description = "Updated description",
+                    StartDate = nowFormatted,
+                    EndDate = nowFormatted,
+                    Comments = "updated comment",
+                    Approved = true,
+                    ManagerComments = "looks good",
+                    ModifiedBy = _fx.SuperAdminUsername,
+                    ModifiedOn = nowFormatted,
+                    CreatedBy = _fx.SuperAdminUsername,
+                    CreatedOn = nowFormatted,
+                    AssignedTo = _fx.SuperAdminUsername,
+                    AssignedOn = nowFormatted,
+                    Versions = Array.Empty<object>()
+                })))
+            using (var resp = await _fx.Client.SendAsync(req))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                Assert.AreEqual("true", (await resp.Content.ReadAsStringAsync()).Trim());
             }
 
             using (var req = _fx.CreateRequest(HttpMethod.Get, $"records-created-by?c={_fx.SuperAdminUsername}", _fx.AdminToken))
@@ -1105,12 +1709,50 @@ namespace Wexflow.Server.Tests
         }
 
         [TestMethod]
-        public async Task WorkflowStatusSse_InvalidWorkflowId_ReturnsError()
+        public async Task WorkflowStatusSse_InvalidWorkflowId_ReturnsBadRequest()
         {
             using var req = _fx.CreateRequest(HttpMethod.Get, "sse/99999/test-job", _fx.AdminToken);
             using var resp = await _fx.Client.SendAsync(req);
 
-            Assert.IsTrue(resp.StatusCode == HttpStatusCode.BadRequest || resp.StatusCode == HttpStatusCode.InternalServerError);
+            Assert.AreEqual(HttpStatusCode.BadRequest, resp.StatusCode);
+        }
+
+        [TestMethod]
+        public async Task WorkflowStatusSse_ReceivesTerminalStatusEvent()
+        {
+            const int sseWfId = 48;
+            const string jobId = "sse-job-48";
+            var sseXml = _sampleXml.Replace("id=\"43\"", $"id=\"{sseWfId}\"").Replace("Workflow_ExecutionGraph", "Workflow_Sse48");
+
+            using (var saveReq = _fx.CreateRequest(HttpMethod.Post, "save-xml", _fx.AdminToken,
+                WexflowServiceFixture.JsonContent(new { workflowId = sseWfId.ToString(), filePath = "", xml = sseXml })))
+            using (var saveResp = await _fx.Client.SendAsync(saveReq))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, saveResp.StatusCode);
+            }
+
+            try
+            {
+                var broadcaster = _fx.Host.Services.GetRequiredService<WorkflowStatusBroadcaster>();
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                using var req = _fx.CreateRequest(HttpMethod.Get, $"sse/{sseWfId}/{jobId}", _fx.AdminToken);
+
+                var sseTask = _fx.Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                await Task.Delay(250, cts.Token);
+                broadcaster.Broadcast(sseWfId, jobId, Core.Db.Status.Done.ToString());
+
+                using var resp = await sseTask;
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                Assert.AreEqual("text/event-stream", resp.Content.Headers.ContentType?.MediaType);
+
+                var body = await resp.Content.ReadAsStringAsync();
+                StringAssert.Contains(body, "\"status\":\"Done\"");
+            }
+            finally
+            {
+                using var delReq = _fx.CreateRequest(HttpMethod.Post, $"delete?w={sseWfId}", _fx.AdminToken);
+                using var _ = await _fx.Client.SendAsync(delReq);
+            }
         }
     }
 }

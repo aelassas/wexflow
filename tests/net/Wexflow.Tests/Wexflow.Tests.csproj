@@ -191,6 +191,7 @@
     <Compile Include="Wait.cs" />
     <Compile Include="WebToHtml.cs" />
     <Compile Include="WebToScreenshot.cs" />
+    <Compile Include="WexflowServiceRateLimitTests.cs" />
     <Compile Include="WexflowServiceTests.cs" />
     <Compile Include="Wmi.cs" />
     <Compile Include="Workflow.cs" />

@@ -94,46 +94,75 @@ namespace Wexflow.Server
             }
 
             conventions.StaticContentsConventions.Clear();
-            conventions.StaticContentsConventions.Add(StaticContentConventionBuilder.AddDirectory("/swagger-ui", "swagger-ui"));
 
-            conventions.StaticContentsConventions.Add((ctx, rootPath) =>
+            var swaggerConfigPath = Config["SwaggerFolder"];
+            var swaggerFolder = !string.IsNullOrWhiteSpace(swaggerConfigPath)
+                ? (Path.IsPathRooted(swaggerConfigPath) ? swaggerConfigPath : Path.Combine(baseDir, swaggerConfigPath))
+                : Path.Combine(baseDir, "swagger-ui");
+
+            if (Directory.Exists(swaggerFolder))
             {
-                const string mountPath = "/";
+                conventions.StaticContentsConventions.Add(CreateStaticFolderConvention("/swagger-ui", swaggerFolder, skipApiRoot: false));
+            }
+
+            conventions.StaticContentsConventions.Add(CreateStaticFolderConvention("/", adminFolder, skipApiRoot: true));
+        }
+
+        private static Func<NancyContext, string, Response> CreateStaticFolderConvention(string mountPath, string folderPath, bool skipApiRoot)
+        {
+            var normalizedMount = mountPath.TrimEnd('/');
+            if (string.IsNullOrEmpty(normalizedMount))
+            {
+                normalizedMount = "/";
+            }
+
+            var normalizedFolder = Path
+                .GetFullPath(folderPath)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+            return (ctx, rootPath) =>
+            {
                 var requestPath = ctx.Request.Path;
 
-                if (!requestPath.StartsWith(mountPath, StringComparison.OrdinalIgnoreCase))
+                if (normalizedMount == "/")
+                {
+                    if (!requestPath.StartsWith("/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return null;
+                    }
+                }
+                else if (!string.Equals(requestPath, normalizedMount, StringComparison.OrdinalIgnoreCase) &&
+                         !requestPath.StartsWith(normalizedMount + "/", StringComparison.OrdinalIgnoreCase))
                 {
                     return null;
                 }
 
                 // Skip API routes so parameters containing characters like ':' never hit the filesystem
-                var root = $"/{WexflowService.ROOT.Trim('/')}";
-                if (root != "/" &&
-                    (string.Equals(requestPath, root, StringComparison.OrdinalIgnoreCase) ||
-                     requestPath.StartsWith($"{root}/", StringComparison.OrdinalIgnoreCase)))
+                if (skipApiRoot)
                 {
-                    return null;
+                    var root = $"/{WexflowService.ROOT.Trim('/')}";
+                    if (root != "/" &&
+                        (string.Equals(requestPath, root, StringComparison.OrdinalIgnoreCase) ||
+                         requestPath.StartsWith($"{root}/", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        return null;
+                    }
                 }
 
-                // Map to your external admin folder
-                var relativePath = requestPath.Substring(mountPath.Length).TrimStart('/');
+                var relativePath = normalizedMount == "/"
+                    ? requestPath.Substring(1)
+                    : requestPath.Substring(normalizedMount.Length).TrimStart('/');
+
                 if (string.IsNullOrEmpty(relativePath))
                 {
                     relativePath = "index.html";
                 }
 
-                string normalizedAdminFolder;
                 string fullPath;
                 try
                 {
-                    var filePath = Path.Combine(adminFolder, relativePath);
-
                     // Prevent directory traversal
-                    normalizedAdminFolder = Path
-                        .GetFullPath(adminFolder)
-                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
-                    fullPath = Path.GetFullPath(filePath);
+                    fullPath = Path.GetFullPath(Path.Combine(folderPath, relativePath));
                 }
                 catch (ArgumentException)
                 {
@@ -144,7 +173,7 @@ namespace Wexflow.Server
                     return null;
                 }
 
-                if (!fullPath.StartsWith(normalizedAdminFolder, StringComparison.OrdinalIgnoreCase))
+                if (!fullPath.StartsWith(normalizedFolder, StringComparison.OrdinalIgnoreCase))
                 {
                     return HttpStatusCode.Forbidden;
                 }
@@ -177,8 +206,7 @@ namespace Wexflow.Server
                     ContentType = contentType,
                     Contents = stream => stream.Write(bytes, 0, bytes.Length)
                 };
-            });
-
+            };
         }
     }
 }

@@ -4307,19 +4307,41 @@ namespace Wexflow.Server
                         return Nancy.HttpStatusCode.Unauthorized;
                     }
 
-                    var ressr = new SaveResult { FilePath = string.Empty, FileName = string.Empty, Result = false };
+                    var rawRecordId = (string)Request.Query["r"];
+                    var recordId = string.IsNullOrWhiteSpace(rawRecordId)
+                        ? string.Empty
+                        : Path.GetFileName(rawRecordId);
 
-                    var file = Request.Files.Single();
-                    var safeFileName = Path.GetFileName(file.Name);
-                    var recordId = Path.GetFileName(Request.Query["r"].ToString());
-
-                    if (string.IsNullOrWhiteSpace(safeFileName) || string.IsNullOrWhiteSpace(recordId))
+                    if (string.IsNullOrWhiteSpace(recordId))
                     {
                         return Nancy.HttpStatusCode.BadRequest;
                     }
 
-                    var ms = new MemoryStream();
-                    file.Value.CopyTo(ms);
+                    var ressr = new SaveResult { FilePath = string.Empty, FileName = string.Empty, Result = false };
+
+                    var file = Request.Files.SingleOrDefault();
+                    if (file == null)
+                    {
+                        var emptyResBytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(ressr));
+                        return new Response
+                        {
+                            ContentType = "application/json",
+                            Contents = s => s.Write(emptyResBytes, 0, emptyResBytes.Length)
+                        };
+                    }
+
+                    var safeFileName = Path.GetFileName(file.Name);
+                    if (string.IsNullOrWhiteSpace(safeFileName))
+                    {
+                        return Nancy.HttpStatusCode.BadRequest;
+                    }
+
+                    byte[] fileBytes;
+                    using (var ms = new MemoryStream())
+                    {
+                        file.Value.CopyTo(ms);
+                        fileBytes = ms.ToArray();
+                    }
 
                     var guid = Guid.NewGuid().ToString();
                     var dir = Path.GetFullPath(Path.Combine(WexflowServer.WexflowEngine.RecordsTempFolder, WexflowServer.WexflowEngine.DbFolderName, recordId, guid));
@@ -4336,7 +4358,7 @@ namespace Wexflow.Server
                         Directory.CreateDirectory(dir);
                     }
 
-                    File.WriteAllBytes(filePath, ms.ToArray());
+                    File.WriteAllBytes(filePath, fileBytes);
                     ressr.Result = true;
                     ressr.FilePath = filePath;
                     ressr.FileName = Path.GetFileName(filePath);
@@ -4382,7 +4404,8 @@ namespace Wexflow.Server
                         return Nancy.HttpStatusCode.Unauthorized;
                     }
 
-                    var requestedPath = (string)Request.Query["p"].ToString();
+                    var p = Request.Query["p"];
+                    string requestedPath = p != null && p.HasValue ? (string)p.Value : null;
                     if (string.IsNullOrWhiteSpace(requestedPath))
                     {
                         return Nancy.HttpStatusCode.BadRequest;
