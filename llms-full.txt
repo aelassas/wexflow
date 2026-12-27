@@ -1,7 +1,7 @@
 # Wexflow - Full Documentation Context
 
 > Auto-generated full documentation context compiled from the Wexflow Wiki.
-> Generated on: 2026-12-27T13:48:29Z
+> Generated on: 2026-12-27T13:48:55Z
 
 ---
 
@@ -1176,6 +1176,7 @@ You can configure Wexflow Server from Wexflow.Server/appsettings.json:
 
 > [!NOTE]
 > To change Wexflow's server and API port, change `WexflowServicePort` and `port` in `Admin\js\settings.js`. Then restart Wexflow server to apply changes.
+>
 > `AdminUrl` is required for password reset.
 
 
