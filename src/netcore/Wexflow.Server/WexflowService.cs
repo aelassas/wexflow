@@ -3488,6 +3488,14 @@ namespace Wexflow.Server
                     return;
                 }
 
+                var adminUrl = GetConfiguredAdminUrl();
+                if (adminUrl == null)
+                {
+                    Logger.Info("Password reset email skipped: 'AdminUrl' is missing or invalid in appsettings.json. Configure an absolute http/https URL (e.g., \"AdminUrl\": \"https://wexflow.example.com\").");
+                    await WriteTrue(context);
+                    return;
+                }
+
                 var user = WexflowServer.WexflowEngine.GetUser(username);
 
                 if (user != null && !string.IsNullOrEmpty(user.Email))
@@ -3495,7 +3503,7 @@ namespace Wexflow.Server
                     try
                     {
                         var token = AuthRateLimiter.IssuePasswordResetToken(user.Username);
-                        var resetLink = BuildPasswordResetLink(context, token);
+                        var resetLink = BuildPasswordResetLink(adminUrl, token);
 
                         var subject = $"Wexflow - Password reset for user {user.Username}";
                         var lifetimeMinutes = int.TryParse(WexflowServer.Config["ResetTokenLifetimeMinutes"], out var mins) && mins > 0 ? mins : 30;
@@ -3582,34 +3590,36 @@ namespace Wexflow.Server
             });
         }
 
-        private static string BuildPasswordResetLink(HttpContext context, string token)
+        private static readonly HashSet<string> PlaceholderHosts = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "your-wexflow-host",
+            "wexflow.example.com",
+            "example.com"
+        };
+
+        private static string GetConfiguredAdminUrl()
+        {
+            var configuredAdminUrl = WexflowServer.Config["AdminUrl"];
+            if (string.IsNullOrWhiteSpace(configuredAdminUrl))
+            {
+                return null;
+            }
+
+            configuredAdminUrl = configuredAdminUrl.Trim();
+            if (!Uri.TryCreate(configuredAdminUrl, UriKind.Absolute, out var adminUri) ||
+                (adminUri.Scheme != Uri.UriSchemeHttp && adminUri.Scheme != Uri.UriSchemeHttps) ||
+                PlaceholderHosts.Contains(adminUri.Host))
+            {
+                return null;
+            }
+
+            return configuredAdminUrl.TrimEnd('/');
+        }
+
+        private static string BuildPasswordResetLink(string adminUrl, string token)
         {
             var encodedToken = Uri.EscapeDataString(token);
-
-            // 1. Optional explicit frontend URL in appsettings.json (e.g., "AdminUrl": "https://wexflow.example.com")
-            var configuredAdminUrl = WexflowServer.Config["AdminUrl"];
-            if (!string.IsNullOrWhiteSpace(configuredAdminUrl))
-            {
-                return $"{configuredAdminUrl.TrimEnd('/')}/forgot-password.html?token={encodedToken}";
-            }
-
-            // 2. Use the Referer page URL if the request came from forgot-password.html
-            var referer = context.Request.Headers["Referer"].ToString();
-            if (Uri.TryCreate(referer, UriKind.Absolute, out var refererUri) &&
-                refererUri.AbsolutePath.EndsWith("forgot-password.html", StringComparison.OrdinalIgnoreCase))
-            {
-                var basePageUrl = refererUri.GetLeftPart(UriPartial.Path);
-                return $"{basePageUrl}?token={encodedToken}";
-            }
-
-            // 3. Fallback to Origin or current server host
-            var origin = context.Request.Headers["Origin"].ToString();
-            if (Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
-            {
-                return $"{originUri.GetLeftPart(UriPartial.Authority)}/forgot-password.html?token={encodedToken}";
-            }
-
-            return $"{context.Request.Scheme}://{context.Request.Host}/forgot-password.html?token={encodedToken}";
+            return $"{adminUrl}/forgot-password.html?token={encodedToken}";
         }
 
         /// <summary>

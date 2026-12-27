@@ -3632,6 +3632,13 @@ namespace Wexflow.Server
                         .WithHeader("Retry-After", retryAfterSeconds.ToString(CultureInfo.InvariantCulture));
                 }
 
+                var adminUrl = GetConfiguredAdminUrl();
+                if (adminUrl == null)
+                {
+                    Logger.Info("Password reset email skipped: 'AdminUrl' is missing or invalid in App.config. Configure an absolute http/https URL (e.g., <add key=\"AdminUrl\" value=\"https://your-real-host\"/>).");
+                    return Response.AsJson(true);
+                }
+
                 var user = WexflowServer.WexflowEngine.GetUser(username);
 
                 if (user != null && !string.IsNullOrEmpty(user.Email))
@@ -3639,7 +3646,7 @@ namespace Wexflow.Server
                     try
                     {
                         var token = AuthRateLimiter.IssuePasswordResetToken(user.Username);
-                        var resetLink = BuildPasswordResetLink(Request, token);
+                        var resetLink = BuildPasswordResetLink(adminUrl, token);
                         var lifetimeMinutes = int.TryParse(ConfigurationManager.AppSettings["ResetTokenLifetimeMinutes"], out var mins) && mins > 0
                             ? mins
                             : 30;
@@ -3665,6 +3672,7 @@ namespace Wexflow.Server
                     }
                 }
 
+                // Always return true when no SMTP error occurred to prevent username/email enumeration
                 return Response.AsJson(true);
             });
         }
@@ -3725,17 +3733,36 @@ namespace Wexflow.Server
             });
         }
 
-        private static string BuildPasswordResetLink(Request request, string token)
+        private static readonly HashSet<string> PlaceholderHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            var encodedToken = Uri.EscapeDataString(token);
+            "your-wexflow-host",
+            "wexflow.example.com",
+            "example.com"
+        };
 
+        private static string GetConfiguredAdminUrl()
+        {
             var configuredAdminUrl = ConfigurationManager.AppSettings["AdminUrl"];
-            if (!string.IsNullOrWhiteSpace(configuredAdminUrl))
+            if (string.IsNullOrWhiteSpace(configuredAdminUrl))
             {
-                return $"{configuredAdminUrl.TrimEnd('/')}/forgot-password.html?token={encodedToken}";
+                return null;
             }
 
-            return $"{request.Url.SiteBase}/forgot-password.html?token={encodedToken}";
+            configuredAdminUrl = configuredAdminUrl.Trim();
+            if (!Uri.TryCreate(configuredAdminUrl, UriKind.Absolute, out var adminUri) ||
+                (adminUri.Scheme != Uri.UriSchemeHttp && adminUri.Scheme != Uri.UriSchemeHttps) ||
+                PlaceholderHosts.Contains(adminUri.Host))
+            {
+                return null;
+            }
+
+            return configuredAdminUrl.TrimEnd('/');
+        }
+
+        private static string BuildPasswordResetLink(string adminUrl, string token)
+        {
+            var encodedToken = Uri.EscapeDataString(token);
+            return $"{adminUrl}/forgot-password.html?token={encodedToken}";
         }
 
         /// <summary>

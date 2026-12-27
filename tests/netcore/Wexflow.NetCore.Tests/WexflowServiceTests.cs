@@ -559,6 +559,19 @@ namespace Wexflow.Server.Tests
         }
 
         [TestMethod]
+        public async Task ResetPassword_WithSpoofedHeadersAndNoAdminUrl_DoesNotFailAndReturnsTrue()
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"/{WexflowService.ROOT}/reset-password?u={_fx.SuperAdminUsername}");
+            req.Headers.Add("Referer", "http://attacker.example/forgot-password.html");
+            req.Headers.Add("Origin", "http://attacker.example");
+            req.Headers.Host = "attacker.example";
+
+            using var resp = await _fx.Client.SendAsync(req);
+            Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+            Assert.AreEqual("true", (await resp.Content.ReadAsStringAsync()).Trim());
+        }
+
+        [TestMethod]
         public async Task ConfirmPasswordReset_ValidSingleUseToken_UpdatesPasswordAndRejectsReuse()
         {
             var username = "reset_user_" + Guid.NewGuid().ToString("N").Substring(0, 6);
