@@ -1,7 +1,7 @@
 # Wexflow - Full Documentation Context
 
 > Auto-generated full documentation context compiled from the Wexflow Wiki.
-> Generated on: 2026-12-10T13:44:57Z
+> Generated on: 2026-12-27T13:48:29Z
 
 ---
 
@@ -1112,6 +1112,8 @@ You can configure Wexflow Server from C:\Program Files\Wexflow\Wexflow.Server.ex
     <add key="Smtp.User" value="user"/>
     <add key="Smtp.Password" value="password"/>
     <add key="Smtp.From" value="user"/>
+    <!-- AdminUrl is required for password reset -->
+    <add key="AdminUrl" value="https://wexflow.example.com"/>
     <add key="HTTPS" value="false"/>
     <add key="AdminFolder" value=".\Admin"/>
     <add key="ClientSettingsProvider.ServiceUri" value=""/>
@@ -1164,6 +1166,7 @@ You can configure Wexflow Server from Wexflow.Server/appsettings.json:
   "Smtp.User": "user",
   "Smtp.Password": "password",
   "Smtp.From": "user",
+  "AdminUrl": "https://wexflow.example.com",
   "AdminFolder": "..\\Admin",
   "HTTPS": false,
   "PfxFile": "C:\\Wexflow-netcore\\wexflow.pfx",
@@ -1173,6 +1176,7 @@ You can configure Wexflow Server from Wexflow.Server/appsettings.json:
 
 > [!NOTE]
 > To change Wexflow's server and API port, change `WexflowServicePort` and `port` in `Admin\js\settings.js`. Then restart Wexflow server to apply changes.
+> `AdminUrl` is required for password reset.
 
 
 ## Wexflow.xml Configuration File
