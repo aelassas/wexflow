@@ -4,7 +4,7 @@
 # Automatically bumps the Wexflow version number
 # after a completed "docker-hub" workflow.
 # It determines the next semantic version, updates
-# version files on main branche,
+# version files on main branch,
 # and commits the changes back to the repository.
 # ===========================================
 
@@ -27,6 +27,10 @@ on:
 
 permissions:
   contents: write       # Needed to push commits back
+
+env:
+  MAX_RETRIES: 5
+  RETRY_DELAY_SECONDS: 10
 
 jobs:
   bump-version:
@@ -57,10 +61,10 @@ jobs:
           #     Write-Error "No tag provided. Set tag via workflow_dispatch input or trigger a release."
           #     exit 1
           # }
-          
+
           # Determine the tag to use
           $tag = $null
-          
+
           if ($env:MANUAL_TAG -and $env:MANUAL_TAG -ne '') {
               # Manual trigger input
               Write-Host "Using manual tag: $env:MANUAL_TAG"
@@ -80,9 +84,8 @@ jobs:
               catch {
                   Write-Warning "Failed to fetch latest release: $_"
               }
-              
           }
-          
+
           if (-not $tag) {
               Write-Error "No tag could be determined."
               exit 1
@@ -116,27 +119,85 @@ jobs:
       - name: Bump version on main branch
         shell: pwsh
         run: |
-          git checkout main
+          $ErrorActionPreference = 'Stop'
 
-          git fetch origin main
-          git reset --hard origin/main  # reset local main to match remote
-
-          # Ensure PowerShell scripts have execution permissions
-          git update-index --chmod=+x ./bump-version.ps1
-
-          # Run your PowerShell script to update version numbers
-          ./bump-version.ps1 -Version $env:NEXT_VERSION
+          $maxRetries = [int]$env:MAX_RETRIES
+          $retryDelaySeconds = [int]$env:RETRY_DELAY_SECONDS
 
           # Configure Git for automated commit
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Only commit if there are changes to avoid empty commits
-          if (git diff --quiet) {
-              Write-Host "No changes detected, skipping commit."
-          } else {
-              git add --all
-              git commit -m "chore: bump version from $env:VERSION to $env:NEXT_VERSION"
-              git push origin main
+          $success = $false
+
+          for ($attempt = 1; $attempt -le $maxRetries; $attempt++) {
+              Write-Host "Attempt $attempt of ${maxRetries}: bumping version on main branch..."
+
+              git fetch origin main
+              if ($LASTEXITCODE -ne 0) {
+                  Write-Warning "git fetch failed (exit code $LASTEXITCODE)."
+              } else {
+                  git checkout -B main origin/main
+                  if ($LASTEXITCODE -ne 0) {
+                      Write-Warning "git checkout -B main origin/main failed (exit code $LASTEXITCODE)."
+                  } else {
+                      git reset --hard origin/main
+                      if ($LASTEXITCODE -ne 0) {
+                          Write-Warning "git reset --hard origin/main failed (exit code $LASTEXITCODE)."
+                      } else {
+                          git clean -fd
+                          if ($LASTEXITCODE -ne 0) {
+                              Write-Warning "git clean -fd failed (exit code $LASTEXITCODE)."
+                          } else {
+                              # Ensure PowerShell scripts have execution permissions
+                              git update-index --chmod=+x ./bump-version.ps1
+                              if ($LASTEXITCODE -ne 0) {
+                                  Write-Warning "git update-index failed (exit code $LASTEXITCODE)."
+                              } else {
+                                  # Run PowerShell script to update version numbers
+                                  ./bump-version.ps1 -Version $env:NEXT_VERSION
+                                  if ($LASTEXITCODE -ne 0) {
+                                      Write-Warning "bump-version.ps1 failed (exit code $LASTEXITCODE)."
+                                  } else {
+                                      # Only commit if there are staged, unstaged, or untracked changes
+                                      $changes = git status --porcelain
+                                      if (-not $changes) {
+                                          Write-Host "No changes detected, skipping commit."
+                                          $success = $true
+                                          break
+                                      }
+
+                                      git add --all
+                                      if ($LASTEXITCODE -ne 0) {
+                                          Write-Warning "git add failed (exit code $LASTEXITCODE)."
+                                      } else {
+                                          git commit -m "chore: bump version from $env:VERSION to $env:NEXT_VERSION"
+                                          if ($LASTEXITCODE -ne 0) {
+                                              Write-Warning "git commit failed (exit code $LASTEXITCODE)."
+                                          } else {
+                                              git push origin main
+                                              if ($LASTEXITCODE -eq 0) {
+                                                  Write-Host "Successfully pushed version bump to main."
+                                                  $success = $true
+                                                  break
+                                              }
+                                              Write-Warning "git push failed (exit code $LASTEXITCODE)."
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+
+              if ($attempt -lt $maxRetries) {
+                  Write-Host "Retrying in $retryDelaySeconds seconds..."
+                  Start-Sleep -Seconds $retryDelaySeconds
+              }
           }
 
+          if (-not $success) {
+              Write-Error "Failed to bump version on main branch after $maxRetries attempts."
+              exit 1
+          }
