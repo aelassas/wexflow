@@ -121,7 +121,7 @@
                             window.logout();
                         };
 
-                        document.getElementById("spn-username").innerHTML = " (" + u.Username + ")";
+                        document.getElementById("spn-username").textContent = " (" + (u.Username ?? "") + ")";
 
                         if (u.UserProfile === 0 || u.UserProfile === 1) {
                             lnkRecords.style.display = "inline";
@@ -425,16 +425,22 @@
                 let items = [];
                 for (let i = 0; i < data.length; i++) {
                     let val = data[i];
-                    let lt = window.Common.launchType(val.LaunchType);
+                    let lt = window.Common.escape(String(window.Common.launchType(val.LaunchType) ?? ""));
                     let estatus = window.Common.status(language, val.Status);
+                    let entryId = window.Common.escape(String(val.Id ?? ""));
+                    let statusDate = window.Common.escape(String(val.StatusDate ?? ""));
+                    let workflowId = window.Common.escape(String(val.WorkflowId ?? ""));
+                    let name = window.Common.escape(String(val.Name ?? ""));
+                    let desc = window.Common.escape(String(val.Description ?? ""));
+
                     items.push("<tr>"
-                        + "<input type='hidden' class='entryId' value='" + val.Id + "'>"
+                        + "<input type='hidden' class='entryId' value='" + entryId + "'>"
                         + "<td class='status'>" + estatus + "</td>"
-                        + "<td class='date'>" + val.StatusDate + "</td>"
-                        + "<td class='id' title='" + val.WorkflowId + "'>" + val.WorkflowId + "</td>"
-                        + "<td class='name'>" + val.Name + "</td>"
+                        + "<td class='date'>" + statusDate + "</td>"
+                        + "<td class='id' title='" + workflowId + "'>" + workflowId + "</td>"
+                        + "<td class='name'>" + name + "</td>"
                         + "<td class='lt'>" + lt + "</td>"
-                        + "<td class='desc' title='" + val.Description + "'>" + val.Description + "</td>"
+                        + "<td class='desc' title='" + desc + "'>" + desc + "</td>"
                         + "</tr>");
                 }
 

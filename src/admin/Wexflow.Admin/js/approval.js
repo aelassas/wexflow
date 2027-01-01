@@ -171,7 +171,7 @@
                             btnLogout.onclick = function () {
                                 window.logout();
                             };
-                            document.getElementById("spn-username").innerHTML = " (" + u.Username + ")";
+                            document.getElementById("spn-username").textContent = " (" + (u.Username ?? "") + ")";
 
                             window.Common.disableButton(startButton, true);
                             window.Common.disableButton(suspendButton, true);
@@ -249,16 +249,22 @@
                 data.sort(compareById);
                 let items = [];
 
+                workflows = {};
                 for (let i = 0; i < data.length; i++) {
                     let val = data[i];
                     workflows[val.Id] = val;
-                    let lt = launchType(val.LaunchType);
+
+                    let wfId = window.Common.escape(String(val.Id ?? ""));
+                    let wfName = window.Common.escape(String(val.Name ?? ""));
+                    let lt = window.Common.escape(String(launchType(val.LaunchType) ?? ""));
+                    let wfDesc = window.Common.escape(String(val.Description ?? ""));
+
                     items.push("<tr>"
-                        + "<td class='wf-id' title='" + val.Id + "'>" + val.Id + "</td>"
-                        + "<td class='wf-n' title='" + val.Name + "'>" + val.Name + "</td>"
+                        + "<td class='wf-id' title='" + wfId + "'>" + wfId + "</td>"
+                        + "<td class='wf-n' title='" + wfName + "'>" + wfName + "</td>"
                         + "<td class='wf-lt'>" + lt + "</td>"
                         + "<td class='wf-e'><input type='checkbox' readonly disabled " + (val.IsEnabled ? "checked" : "") + "></input></td>"
-                        + "<td class='wf-d' title='" + val.Description + "'>" + val.Description + "</td>"
+                        + "<td class='wf-d' title='" + wfDesc + "'>" + wfDesc + "</td>"
                         + "</tr>");
 
                 }
@@ -424,13 +430,13 @@
                                                         let cell3 = row.insertCell(2);
                                                         let cell4 = row.insertCell(3);
                                                         cell1.className = "wf-jobId";
-                                                        cell1.innerHTML = job.InstanceId;
+                                                        cell1.textContent = job.InstanceId ?? "";
                                                         cell2.className = "wf-startedOn";
-                                                        cell2.innerHTML = job.StartedOn;
+                                                        cell2.textContent = job.StartedOn ?? "";
                                                         cell3.className = "wf-n";
-                                                        cell3.innerHTML = job.Name;
+                                                        cell3.textContent = job.Name ?? "";
                                                         cell4.className = "wf-d";
-                                                        cell4.innerHTML = job.Description;
+                                                        cell4.textContent = job.Description ?? "";
                                                         break;
                                                     }
                                                 }

@@ -138,7 +138,7 @@
                             wfpropwrap.style.display = "block";
                             canvas.style.display = "block";
 
-                            document.getElementById("spn-username").innerHTML = " (" + u.Username + ")";
+                            document.getElementById("spn-username").textContent = " (" + (u.Username ?? "") + ")";
 
                             load();
 
@@ -282,7 +282,16 @@
                     let blockelements = "";
                     for (let i = 0; i < taskNames.length; i++) {
                         let taskName = taskNames[i];
-                        blockelements += '<div class="blockelem create-flowy noselect"><input type="hidden" name="blockelemtype" class="blockelemtype" value="' + taskName.Name + '"><input type="hidden" name="blockelemdesc" class="blockelemdesc" value="' + taskName.Description + '"><div class="grabme"><img src="assets/grabme.svg"></div><div class="blockin"><div class="blockico"><span></span><img src="assets/action.svg"></div><div class="blocktext"><p class="blocktitle">' + taskName.Name + '</p><p class="blockdesc">' + taskName.Description + '</p></div></div><div class="indicator invisible" style="left: 154px; top: 100px;"></div></div>';
+                        let escName = window.Common.escape(String(taskName.Name ?? ""));
+                        let escDesc = window.Common.escape(String(taskName.Description ?? ""));
+                        blockelements += '<div class="blockelem create-flowy noselect">'
+                            + '<input type="hidden" name="blockelemtype" class="blockelemtype" value="' + escName + '">'
+                            + '<input type="hidden" name="blockelemdesc" class="blockelemdesc" value="' + escDesc + '">'
+                            + '<div class="grabme"><img src="assets/grabme.svg"></div>'
+                            + '<div class="blockin"><div class="blockico"><span></span><img src="assets/action.svg"></div>'
+                            + '<div class="blocktext"><p class="blocktitle">' + escName + '</p>'
+                            + '<p class="blockdesc">' + escDesc + '</p></div></div>'
+                            + '<div class="indicator invisible" style="left: 154px; top: 100px;"></div></div>';
                     }
                     let blocklist = document.getElementById("blocklist");
                     blocklist.innerHTML = blockelements;
@@ -408,7 +417,11 @@
             let taskId = getNewTaskId();
             let taskname = drag.querySelector(".blockelemtype").value;
             let taskdesc = drag.querySelector(".blockelemdesc").value;
-            drag.innerHTML += "<div class='blockyleft'><img src='assets/actionorange.svg'><p class='blockyname'>" + taskId + ". " + taskname + "</p></div><div class='blockyright'><img src='assets/close.svg' class='removediagblock'></div><div class='blockydiv'></div><div class='blockyinfo'>" + taskdesc + "</div>";
+            let escTaskName = window.Common.escape(String(taskname ?? ""));
+            let escTaskDesc = window.Common.escape(String(taskdesc ?? ""));
+            drag.innerHTML += "<div class='blockyleft'><img src='assets/actionorange.svg'><p class='blockyname'>" + taskId + ". " + escTaskName + "</p></div>"
+                + "<div class='blockyright'><img src='assets/close.svg' class='removediagblock'></div>"
+                + "<div class='blockydiv'></div><div class='blockyinfo'>" + escTaskDesc + "</div>";
 
             let index = parseInt(drag.querySelector(".blockid").value);
 
@@ -425,7 +438,6 @@
 
             return true;
         }
-
         function drop(drag, blockId) {
 
             // rebuild blocks
@@ -512,7 +524,18 @@
             for (let j = 0; j < blocks.length; j++) {
                 let block = blocks[j];
                 let left = parseInt(block.attr[1].style.split(";")[0].replace("left:", "").replace(" ", "").replace("px", ""));
-                html += "<div class='blockelem noselect block' style='left: " + left + "px; top: " + (25 + blockspace * j) + "px;'><input type='hidden' name='blockelemtype' class='blockelemtype' value='" + block.data[0].value + "'><input type='hidden' name='blockelemdesc' class='blockelemdesc' value='" + block.data[1].value + "'><input type='hidden' name='blockid' class='blockid' value='" + j + "'><div class='blockyleft'><img src='assets/actionorange.svg'><p class='blockyname'>" + (tasks[j].Id + ". " + tasks[j].Name) + "</p></div><div class='blockyright'><img class='removediagblock' src='assets/close.svg'></div><div class='blockydiv'></div><div class='blockyinfo'>" + (!block.data[1].value || block.data[1].value === "" ? "&nbsp;" : block.data[1].value) + "</div><div class='indicator invisible' style='left: 154px; top: 100px;'></div></div>";
+                let escType = window.Common.escape(String(block.data[0].value ?? ""));
+                let escDesc = window.Common.escape(String(block.data[1].value ?? ""));
+                let escTaskName = window.Common.escape(String(tasks[j].Name ?? ""));
+                html += "<div class='blockelem noselect block' style='left: " + left + "px; top: " + (25 + blockspace * j) + "px;'>"
+                    + "<input type='hidden' name='blockelemtype' class='blockelemtype' value='" + escType + "'>"
+                    + "<input type='hidden' name='blockelemdesc' class='blockelemdesc' value='" + escDesc + "'>"
+                    + "<input type='hidden' name='blockid' class='blockid' value='" + j + "'>"
+                    + "<div class='blockyleft'><img src='assets/actionorange.svg'><p class='blockyname'>" + (tasks[j].Id + ". " + escTaskName) + "</p></div>"
+                    + "<div class='blockyright'><img class='removediagblock' src='assets/close.svg'></div>"
+                    + "<div class='blockydiv'></div>"
+                    + "<div class='blockyinfo'>" + (escDesc === "" ? "&nbsp;" : escDesc) + "</div>"
+                    + "<div class='indicator invisible' style='left: 154px; top: 100px;'></div></div>";
                 if (j < blocks.length - 1) {
                     //html += "<div class='arrowblock' style='left: " + (left + 139) + "px; top: " + (125 + arrowspace * j) + "px;'><input type='hidden' class='arrowid' value='" + (j + 1) + "'><svg preserveAspectRatio='none' fill='none' xmlns='http://www.w3.org/2000/svg'><path d='M20 0L20 40L20 40L20 80' stroke='#6CA5EC' stroke-width='2px'></path><path d='M15 75H25L20 80L15 75Z' fill='#6CA5EC'></path></svg></div>";
                     html += "<div class='arrowblock' style='left: " + (left + 139) + "px; top: " + (125 + arrowspace * j) + "px;'><input type='hidden' class='arrowid' value='" + (j + 1) + "'><svg preserveAspectRatio='none' fill='none' xmlns='http://www.w3.org/2000/svg'><path d='M20 0L20 40L20 40L20 80' stroke='#6CA5EC' stroke-width='2px'></path></svg></div>";
@@ -755,7 +778,8 @@
                                     cell1Html += "<option value=''></option>";
                                     for (let i = 0; i < settings.length; i++) {
                                         let settingName = settings[i].Name;
-                                        cell1Html += "<option value='" + settingName + "'" + ">" + settingName + "</option>";
+                                        let escSettingName = window.Common.escape(String(settingName ?? ""));
+                                        cell1Html += "<option value='" + escSettingName + "'>" + escSettingName + "</option>";
                                     }
                                     cell1Html += "</select>";
                                     cell1_1.innerHTML = cell1Html;
@@ -834,11 +858,10 @@
                                                     val = defaultValue;
                                                     tasks[index].Settings[sIndex].Value = val;
                                                 }
-                                                settingValueHtml += '<input class="form-control wf-setting-value" type="text" value="' + window.Common.escape(val) + '" />';
+                                                settingValueHtml += '<input class="form-control wf-setting-value" type="text" value="' + window.Common.escape(String(val ?? "")) + '" />';
                                             } else if (settingType === "password") {
                                                 settingValueHtml += '<input class="form-control wf-setting-value" type="password" value="" />';
-                                            }
-                                            else if (settingType === "bool") {
+                                            } else if (settingType === "bool") {
                                                 let checked = false;
                                                 if (required === false) {
                                                     if (defaultValue.toLowerCase() === "true") {
@@ -847,8 +870,7 @@
                                                     tasks[index].Settings[sIndex].Value = checked.toString().toLowerCase();
                                                 }
                                                 settingValueHtml += '<input class="wf-setting-value" value="" type="checkbox" ' + (checked === true ? "checked" : "") + ' />';
-                                            }
-                                            else if (settingType === "list") {
+                                            } else if (settingType === "list") {
                                                 let val = "";
                                                 if (required === false) {
                                                     val = defaultValue;
@@ -859,7 +881,8 @@
 
                                                 for (let j = 0; j < settingList.length; j++) {
                                                     let listItem = settingList[j];
-                                                    settingValueHtml += '<option value="' + listItem + '" ' + (val === listItem ? "selected" : "") + '>' + listItem + '</option>';
+                                                    let escListItem = window.Common.escape(String(listItem ?? ""));
+                                                    settingValueHtml += '<option value="' + escListItem + '" ' + (val === listItem ? "selected" : "") + '>' + escListItem + '</option>';
                                                 }
 
                                                 settingValueHtml += '</select>';
@@ -869,7 +892,9 @@
 
                                                 for (let j = 0; j < records.length; j++) {
                                                     let record = records[j];
-                                                    settingValueHtml += '<option value="' + record.Id + '">' + record.Name + '</option>';
+                                                    let escRecordId = window.Common.escape(String(record.Id ?? ""));
+                                                    let escRecordName = window.Common.escape(String(record.Name ?? ""));
+                                                    settingValueHtml += '<option value="' + escRecordId + '">' + escRecordName + '</option>';
                                                 }
 
                                                 settingValueHtml += '</select>';
@@ -879,7 +904,8 @@
 
                                                 for (let j = 0; j < users.length; j++) {
                                                     let user = users[j];
-                                                    settingValueHtml += '<option value="' + user.Username + '">' + user.Username + '</option>';
+                                                    let escUsername = window.Common.escape(String(user.Username ?? ""));
+                                                    settingValueHtml += '<option value="' + escUsername + '">' + escUsername + '</option>';
                                                 }
 
                                                 settingValueHtml += '</select>';
@@ -1014,6 +1040,8 @@
                                             for (let i = 0; i < settings.length; i++) {
                                                 let settingName = settings[i].Name;
                                                 let settingValue = settings[i].Value;
+                                                let escSettingName = window.Common.escape(String(settingName ?? ""));
+                                                let escSettingValue = window.Common.escape(String(settingValue ?? ""));
                                                 let settingType = "";
                                                 let settingList = null;
 
@@ -1033,7 +1061,7 @@
 
                                                 taskSettings += "<tr>";
                                                 taskSettings += "<td>";
-                                                taskSettings += '<p class="wf-setting-name">' + settingName + "</p>";
+                                                taskSettings += '<p class="wf-setting-name">' + escSettingName + "</p>";
                                                 taskSettings += "</td>";
                                                 taskSettings += "<td>";
                                                 taskSettings += '<button type="button" class="wf-remove-setting btn btn-danger">' + language.get("wf-remove-setting") + '</button>';
@@ -1041,34 +1069,32 @@
                                                 taskSettings += "</tr>";
                                                 taskSettings += "<tr>";
                                                 taskSettings += "<td colspan='2'>";
-                                                //taskSettings += '<input class="wf-setting-index" type="hidden" value="' + i + '"><input class="form-control wf-setting-value" value="' + settingValue + '" type="text" />';
 
                                                 taskSettings += '<input class="wf-setting-index" type="hidden" value="' + i + '">';
                                                 taskSettings += '<input class="wf-setting-type" type="hidden" value="' + settingType + '">';
 
                                                 if (settingType === "string" || settingType === "int") {
-                                                    taskSettings += '<input class="form-control wf-setting-value" type="text" value="' + settingValue + '" />';
+                                                    taskSettings += '<input class="form-control wf-setting-value" type="text" value="' + escSettingValue + '" />';
                                                 } else if (settingType === "password") {
-                                                    taskSettings += '<input class="form-control wf-setting-value" type="password" value="' + settingValue + '" />';
-                                                }
-                                                else if (settingType === "bool") {
+                                                    taskSettings += '<input class="form-control wf-setting-value" type="password" value="' + escSettingValue + '" />';
+                                                } else if (settingType === "bool") {
                                                     let checked = false;
                                                     if (settingValue.toLowerCase() === "true") {
                                                         checked = true;
                                                     }
                                                     taskSettings += '<input class="wf-setting-value" value="" type="checkbox" ' + (checked ? "checked" : "") + ' />';
-                                                }
-                                                else if (settingType === "list") {
+                                                } else if (settingType === "list") {
                                                     taskSettings += '<select class="form-control wf-setting-value">';
                                                     taskSettings += '<option value=""></option>';
 
                                                     for (let j = 0; j < settingList.length; j++) {
                                                         let listItem = settingList[j];
+                                                        let escListItem = window.Common.escape(String(listItem ?? ""));
                                                         let selected = false;
                                                         if (settingValue.toLowerCase() === listItem.toLowerCase()) {
                                                             selected = true;
                                                         }
-                                                        taskSettings += '<option value="' + listItem + '" ' + (selected ? "selected='selected'" : "") + '>' + listItem + '</option>';
+                                                        taskSettings += '<option value="' + escListItem + '" ' + (selected ? "selected='selected'" : "") + '>' + escListItem + '</option>';
                                                     }
 
                                                     taskSettings += '</select>';
@@ -1078,11 +1104,13 @@
 
                                                     for (let j = 0; j < records.length; j++) {
                                                         let record = records[j];
+                                                        let escRecordId = window.Common.escape(String(record.Id ?? ""));
+                                                        let escRecordName = window.Common.escape(String(record.Name ?? ""));
                                                         let selected = false;
                                                         if (settingValue === record.Id) {
                                                             selected = true;
                                                         }
-                                                        taskSettings += '<option value="' + record.Id + '" ' + (selected ? "selected='selected'" : "") + '>' + record.Name + '</option>';
+                                                        taskSettings += '<option value="' + escRecordId + '" ' + (selected ? "selected='selected'" : "") + '>' + escRecordName + '</option>';
                                                     }
 
                                                     taskSettings += '</select>';
@@ -1092,11 +1120,12 @@
 
                                                     for (let j = 0; j < users.length; j++) {
                                                         let user = users[j];
+                                                        let escUsername = window.Common.escape(String(user.Username ?? ""));
                                                         let selected = false;
                                                         if (settingValue === user.Username) {
                                                             selected = true;
                                                         }
-                                                        taskSettings += '<option value="' + user.Username + '" ' + (selected ? "selected='selected'" : "") + '>' + user.Username + '</option>';
+                                                        taskSettings += '<option value="' + escUsername + '" ' + (selected ? "selected='selected'" : "") + '>' + escUsername + '</option>';
                                                     }
 
                                                     taskSettings += '</select>';
@@ -1111,6 +1140,7 @@
                                             let defaultSettingIndex = 0;
                                             for (let i = 0; i < defaultSettings.length; i++) {
                                                 let settingName = defaultSettings[i].Name;
+                                                let escSettingName = window.Common.escape(String(settingName ?? ""));
                                                 let required = defaultSettings[i].Required;
                                                 let settingType = defaultSettings[i].Type;
                                                 let settingList = defaultSettings[i].List;
@@ -1125,7 +1155,7 @@
                                                 if (required === true && found === false) {
                                                     taskSettings += "<tr>";
                                                     taskSettings += "<td>";
-                                                    taskSettings += '<p class="wf-setting-name">' + settingName + "</p>";
+                                                    taskSettings += '<p class="wf-setting-name">' + escSettingName + "</p>";
                                                     taskSettings += "</td>";
                                                     taskSettings += "<td>";
                                                     taskSettings += '<button type="button" class="wf-remove-setting btn btn-danger">' + language.get("wf-remove-setting") + '</button>';
@@ -1149,7 +1179,8 @@
 
                                                         for (let j = 0; j < settingList.length; j++) {
                                                             let listItem = settingList[j];
-                                                            taskSettings += '<option value="' + listItem + '">' + listItem + '</option>';
+                                                            let escListItem = window.Common.escape(String(listItem ?? ""));
+                                                            taskSettings += '<option value="' + escListItem + '">' + escListItem + '</option>';
                                                         }
 
                                                         taskSettings += '</select>';
@@ -1159,7 +1190,9 @@
 
                                                         for (let j = 0; j < records.length; j++) {
                                                             let record = records[j];
-                                                            taskSettings += '<option value="' + record.Id + '">' + record.Name + '</option>';
+                                                            let escRecordId = window.Common.escape(String(record.Id ?? ""));
+                                                            let escRecordName = window.Common.escape(String(record.Name ?? ""));
+                                                            taskSettings += '<option value="' + escRecordId + '">' + escRecordName + '</option>';
                                                         }
 
                                                         taskSettings += '</select>';
@@ -1169,7 +1202,8 @@
 
                                                         for (let j = 0; j < users.length; j++) {
                                                             let user = users[j];
-                                                            taskSettings += '<option value="' + user.Username + '">' + user.Username + '</option>';
+                                                            let escUsername = window.Common.escape(String(user.Username ?? ""));
+                                                            taskSettings += '<option value="' + escUsername + '">' + escUsername + '</option>';
                                                         }
 
                                                         taskSettings += '</select>';
@@ -1360,7 +1394,7 @@
 
                                             // update blockelem name
                                             if (tempblock) {
-                                                tempblock.getElementsByClassName("blockyname")[0].innerHTML = tasks[index].Id + ". " + tasks[index].Name;
+                                                tempblock.getElementsByClassName("blockyname")[0].textContent = tasks[index].Id + ". " + tasks[index].Name;
                                             }
                                         };
 
@@ -1375,7 +1409,7 @@
                                                 if (!val || val === "") {
                                                     val = "&nbsp;";
                                                 }
-                                                tempblock.getElementsByClassName("blockyinfo")[0].innerHTML = val;
+                                                tempblock.getElementsByClassName("blockyinfo")[0].textContent = this.value || "\u00a0";
                                             }
                                         };
 
@@ -1409,6 +1443,8 @@
                                             for (let i = 0; i < settings.length; i++) {
                                                 let settingName = settings[i].Name;
                                                 let settingValue = settings[i].Value;
+                                                let escSettingName = window.Common.escape(String(settingName ?? ""));
+                                                let escSettingValue = window.Common.escape(String(settingValue ?? ""));
                                                 let settingType = "";
                                                 let settingList = null;
 
@@ -1428,7 +1464,7 @@
 
                                                 taskSettings += "<tr>";
                                                 taskSettings += "<td>";
-                                                taskSettings += '<p class="wf-setting-name">' + settingName + "</p>";
+                                                taskSettings += '<p class="wf-setting-name">' + escSettingName + "</p>";
                                                 taskSettings += "</td>";
                                                 taskSettings += "<td>";
                                                 taskSettings += '<button type="button" class="wf-remove-setting btn btn-danger">' + language.get("wf-remove-setting") + '</button>';
@@ -1436,34 +1472,32 @@
                                                 taskSettings += "</tr>";
                                                 taskSettings += "<tr>";
                                                 taskSettings += "<td colspan='2'>";
-                                                //taskSettings += '<input class="wf-setting-index" type="hidden" value="' + i + '"><input class="form-control wf-setting-value" value="' + settingValue + '" type="text" />';
 
                                                 taskSettings += '<input class="wf-setting-index" type="hidden" value="' + i + '">';
                                                 taskSettings += '<input class="wf-setting-type" type="hidden" value="' + settingType + '">';
 
                                                 if (settingType === "string" || settingType === "int") {
-                                                    taskSettings += '<input class="form-control wf-setting-value" type="text" value="' + window.Common.escape(settingValue) + '" />';
+                                                    taskSettings += '<input class="form-control wf-setting-value" type="text" value="' + escSettingValue + '" />';
                                                 } else if (settingType === "password") {
-                                                    taskSettings += '<input class="form-control wf-setting-value" type="password" value="' + window.Common.escape(settingValue) + '" />';
-                                                }
-                                                else if (settingType === "bool") {
+                                                    taskSettings += '<input class="form-control wf-setting-value" type="password" value="' + escSettingValue + '" />';
+                                                } else if (settingType === "bool") {
                                                     let checked = false;
                                                     if (settingValue.toLowerCase() === "true") {
                                                         checked = true;
                                                     }
                                                     taskSettings += '<input class="wf-setting-value" value="" type="checkbox" ' + (checked ? "checked" : "") + ' />';
-                                                }
-                                                else if (settingType === "list") {
+                                                } else if (settingType === "list") {
                                                     taskSettings += '<select class="form-control wf-setting-value">';
                                                     taskSettings += '<option value=""></option>';
 
                                                     for (let j = 0; j < settingList.length; j++) {
                                                         let listItem = settingList[j];
+                                                        let escListItem = window.Common.escape(String(listItem ?? ""));
                                                         let selected = false;
                                                         if (settingValue.toLowerCase() === listItem.toLowerCase()) {
                                                             selected = true;
                                                         }
-                                                        taskSettings += '<option value="' + listItem + '" ' + (selected ? "selected='selected'" : "") + '>' + listItem + '</option>';
+                                                        taskSettings += '<option value="' + escListItem + '" ' + (selected ? "selected='selected'" : "") + '>' + escListItem + '</option>';
                                                     }
 
                                                     taskSettings += '</select>';
@@ -1473,11 +1507,13 @@
 
                                                     for (let j = 0; j < records.length; j++) {
                                                         let record = records[j];
+                                                        let escRecordId = window.Common.escape(String(record.Id ?? ""));
+                                                        let escRecordName = window.Common.escape(String(record.Name ?? ""));
                                                         let selected = false;
                                                         if (settingValue === record.Id) {
                                                             selected = true;
                                                         }
-                                                        taskSettings += '<option value="' + record.Id + '" ' + (selected ? "selected='selected'" : "") + '>' + record.Name + '</option>';
+                                                        taskSettings += '<option value="' + escRecordId + '" ' + (selected ? "selected='selected'" : "") + '>' + escRecordName + '</option>';
                                                     }
 
                                                     taskSettings += '</select>';
@@ -1487,11 +1523,12 @@
 
                                                     for (let j = 0; j < users.length; j++) {
                                                         let user = users[j];
+                                                        let escUsername = window.Common.escape(String(user.Username ?? ""));
                                                         let selected = false;
                                                         if (settingValue === user.Username) {
                                                             selected = true;
                                                         }
-                                                        taskSettings += '<option value="' + user.Username + '" ' + (selected ? "selected='selected'" : "") + '>' + user.Username + '</option>';
+                                                        taskSettings += '<option value="' + escUsername + '" ' + (selected ? "selected='selected'" : "") + '>' + escUsername + '</option>';
                                                     }
 
                                                     taskSettings += '</select>';
@@ -1506,6 +1543,7 @@
                                             let defaultSettingIndex = 0;
                                             for (let i = 0; i < defaultSettings.length; i++) {
                                                 let settingName = defaultSettings[i].Name;
+                                                let escSettingName = window.Common.escape(String(settingName ?? ""));
                                                 let required = defaultSettings[i].Required;
                                                 let settingType = defaultSettings[i].Type;
                                                 let settingList = defaultSettings[i].List;
@@ -1520,7 +1558,7 @@
                                                 if (required === true && found === false) {
                                                     taskSettings += "<tr>";
                                                     taskSettings += "<td>";
-                                                    taskSettings += '<p class="wf-setting-name">' + settingName + "</p>";
+                                                    taskSettings += '<p class="wf-setting-name">' + escSettingName + "</p>";
                                                     taskSettings += "</td>";
                                                     taskSettings += "<td>";
                                                     taskSettings += '<button type="button" class="wf-remove-setting btn btn-danger">' + language.get("wf-remove-setting") + '</button>';
@@ -1528,8 +1566,6 @@
                                                     taskSettings += "</tr>";
                                                     taskSettings += "<tr>";
                                                     taskSettings += "<td colspan='2'>";
-                                                    3
-                                                    //taskSettings += '<input class="wf-setting-index" type="hidden" value="' + (settingsIndex + defaultSettingIndex) + '"><input class="form-control wf-setting-value" value="" type="text" />';
 
                                                     taskSettings += '<input class="wf-setting-index" type="hidden" value="' + (settingsIndex + defaultSettingIndex) + '">';
                                                     taskSettings += '<input class="wf-setting-type" type="hidden" value="' + settingType + '">';
@@ -1538,17 +1574,16 @@
                                                         taskSettings += '<input class="form-control wf-setting-value" value="" type="text" />';
                                                     } else if (settingType === "password") {
                                                         taskSettings += '<input class="form-control wf-setting-value" value="" type="password" />';
-                                                    }
-                                                    else if (settingType === "bool") {
+                                                    } else if (settingType === "bool") {
                                                         taskSettings += '<input class="wf-setting-value" value="" type="checkbox" />';
-                                                    }
-                                                    else if (settingType === "list") {
+                                                    } else if (settingType === "list") {
                                                         taskSettings += '<select class="form-control wf-setting-value">';
                                                         taskSettings += '<option value=""></option>';
 
                                                         for (let j = 0; j < settingList.length; j++) {
                                                             let listItem = settingList[j];
-                                                            taskSettings += '<option value="' + listItem + '">' + listItem + '</option>';
+                                                            let escListItem = window.Common.escape(String(listItem ?? ""));
+                                                            taskSettings += '<option value="' + escListItem + '">' + escListItem + '</option>';
                                                         }
 
                                                         taskSettings += '</select>';
@@ -1558,7 +1593,9 @@
 
                                                         for (let j = 0; j < records.length; j++) {
                                                             let record = records[j];
-                                                            taskSettings += '<option value="' + record.Id + '">' + record.Name + '</option>';
+                                                            let escRecordId = window.Common.escape(String(record.Id ?? ""));
+                                                            let escRecordName = window.Common.escape(String(record.Name ?? ""));
+                                                            taskSettings += '<option value="' + escRecordId + '">' + escRecordName + '</option>';
                                                         }
 
                                                         taskSettings += '</select>';
@@ -1568,7 +1605,8 @@
 
                                                         for (let j = 0; j < users.length; j++) {
                                                             let user = users[j];
-                                                            taskSettings += '<option value="' + user.Username + '">' + user.Username + '</option>';
+                                                            let escUsername = window.Common.escape(String(user.Username ?? ""));
+                                                            taskSettings += '<option value="' + escUsername + '">' + escUsername + '</option>';
                                                         }
 
                                                         taskSettings += '</select>';
@@ -2020,7 +2058,18 @@
                             for (let j = 0; j < blocks.length; j++) {
                                 let block = blocks[j];
                                 let left = parseInt(block.attr[1].style.split(";")[0].replace("left:", "").replace(" ", "").replace("px", ""));
-                                html += "<div class='blockelem noselect block' style='left: " + left + "px; top: " + (25 + blockspace * j) + "px;'><input type='hidden' name='blockelemtype' class='blockelemtype' value='" + block.data[0].value + "'><input type='hidden' name='blockelemdesc' class='blockelemdesc' value='" + block.data[1].value + "'><input type='hidden' name='blockid' class='blockid' value='" + j + "'><div class='blockyleft'><img src='assets/actionorange.svg'><p class='blockyname'>" + (tasks[j].Id + ". " + tasks[j].Name) + "</p></div><div class='blockyright'><img class='removediagblock' src='assets/close.svg'></div><div class='blockydiv'></div><div class='blockyinfo'>" + (!block.data[1].value || block.data[1].value === "" ? "&nbsp;" : block.data[1].value) + "</div><div class='indicator invisible' style='left: 154px; top: 100px;'></div></div>";
+                                let escType = window.Common.escape(String(block.data[0].value ?? ""));
+                                let escDesc = window.Common.escape(String(block.data[1].value ?? ""));
+                                let escTaskName = window.Common.escape(String(tasks[j].Name ?? ""));
+                                html += "<div class='blockelem noselect block' style='left: " + left + "px; top: " + (25 + blockspace * j) + "px;'>"
+                                    + "<input type='hidden' name='blockelemtype' class='blockelemtype' value='" + escType + "'>"
+                                    + "<input type='hidden' name='blockelemdesc' class='blockelemdesc' value='" + escDesc + "'>"
+                                    + "<input type='hidden' name='blockid' class='blockid' value='" + j + "'>"
+                                    + "<div class='blockyleft'><img src='assets/actionorange.svg'><p class='blockyname'>" + (tasks[j].Id + ". " + escTaskName) + "</p></div>"
+                                    + "<div class='blockyright'><img class='removediagblock' src='assets/close.svg'></div>"
+                                    + "<div class='blockydiv'></div>"
+                                    + "<div class='blockyinfo'>" + (escDesc === "" ? "&nbsp;" : escDesc) + "</div>"
+                                    + "<div class='indicator invisible' style='left: 154px; top: 100px;'></div></div>";
                                 if (j < blocks.length - 1) {
                                     //html += "<div class='arrowblock' style='left: " + (left + 139) + "px; top: " + (125 + arrowspace * j) + "px;'><input type='hidden' class='arrowid' value='" + (j + 1) + "'><svg preserveAspectRatio='none' fill='none' xmlns='http://www.w3.org/2000/svg'><path d='M20 0L20 40L20 40L20 80' stroke='#6CA5EC' stroke-width='2px'></path><path d='M15 75H25L20 80L15 75Z' fill='#6CA5EC'></path></svg></div>";
                                     html += "<div class='arrowblock' style='left: " + (left + 139) + "px; top: " + (125 + arrowspace * j) + "px;'><input type='hidden' class='arrowid' value='" + (j + 1) + "'><svg preserveAspectRatio='none' fill='none' xmlns='http://www.w3.org/2000/svg'><path d='M20 0L20 40L20 40L20 80' stroke='#6CA5EC' stroke-width='2px'></path></svg></div>";
@@ -3287,12 +3336,14 @@
                                 let variable = workflow.WorkflowInfo.LocalVariables[i];
                                 let varKey = variable.Key;
                                 let varValue = variable.Value;
+                                let escVarKey = window.Common.escape(String(varKey ?? ""));
+                                let escVarValue = window.Common.escape(String(varValue ?? ""));
                                 varsHtml += "<tr>";
-                                varsHtml += "<td><input class='form-control wf-var-key' type='text' value='" + varKey + "'></td>";
+                                varsHtml += "<td><input class='form-control wf-var-key' type='text' value='" + escVarKey + "'></td>";
                                 varsHtml += "<td><button type='button' class='wf-remove-var btn btn-danger'>" + language.get("wf-remove-var") + "</button></td>";
                                 varsHtml += "</tr>";
                                 varsHtml += "<tr>";
-                                varsHtml += "<td class='wf-value' colspan='2'><input class='form-control wf-var-value' type='text' value='" + varValue + "'></td>";
+                                varsHtml += "<td class='wf-value' colspan='2'><input class='form-control wf-var-value' type='text' value='" + escVarValue + "'></td>";
                                 varsHtml += "</tr>";
                             }
                             varsHtml += "</table>";
@@ -3377,9 +3428,10 @@
                         let arrowspace = 180;
                         for (let i = 0; i < workflow.Tasks.length; i++) {
                             let task = workflow.Tasks[i];
-                            canvashtml += "<div class='blockelem noselect block' style='left: " + blockelemLeft + "; top: " + (25 + blockspace * i) + "px;'><input type='hidden' name='blockelemtype' class='blockelemtype' value='" + task.Name + "'><input type='hidden' name='blockelemdesc' class='blockelemdesc' value='" + task.Description + "'><input type='hidden' name='blockid' class='blockid' value='" + i + "'><div class='blockyleft'><img src='assets/actionorange.svg'><p class='blockyname'>" + task.Id + ". " + task.Name + "</p></div><div class='blockyright'><img class='removediagblock' src='assets/close.svg'></div><div class='blockydiv'></div><div class='blockyinfo'>" + (!task.Description || task.Description === "" ? "&nbsp;" : task.Description) + "</div><div class='indicator invisible' style='left: 154px; top: 100px;'></div></div>";
+                            let escTaskName = window.Common.escape(String(task.Name ?? ""));
+                            let escTaskDesc = window.Common.escape(String(task.Description ?? ""));
+                            canvashtml += "<div class='blockelem noselect block' style='left: " + blockelemLeft + "; top: " + (25 + blockspace * i) + "px;'><input type='hidden' name='blockelemtype' class='blockelemtype' value='" + escTaskName + "'><input type='hidden' name='blockelemdesc' class='blockelemdesc' value='" + escTaskDesc + "'><input type='hidden' name='blockid' class='blockid' value='" + i + "'><div class='blockyleft'><img src='assets/actionorange.svg'><p class='blockyname'>" + task.Id + ". " + escTaskName + "</p></div><div class='blockyright'><img class='removediagblock' src='assets/close.svg'></div><div class='blockydiv'></div><div class='blockyinfo'>" + (escTaskDesc === "" ? "&nbsp;" : escTaskDesc) + "</div><div class='indicator invisible' style='left: 154px; top: 100px;'></div></div>";
                             if (i < workflow.Tasks.length - 1) {
-                                //canvashtml += "<div class='arrowblock' style='left: 639px; top: " + (125 + arrowspace * i) + "px;'><input type='hidden' class='arrowid' value='" + (i + 1) + "'><svg preserveAspectRatio='none' fill='none' xmlns='http://www.w3.org/2000/svg'><path d='M20 0L20 40L20 40L20 80' stroke='#6CA5EC' stroke-width='2px'></path><path d='M15 75H25L20 80L15 75Z' fill='#6CA5EC'></path></svg></div>";
                                 canvashtml += "<div class='arrowblock' style='left: " + arrowblockLeft + "; top: " + (125 + arrowspace * i) + "px;'><input type='hidden' class='arrowid' value='" + (i + 1) + "'><svg preserveAspectRatio='none' fill='none' xmlns='http://www.w3.org/2000/svg'><path d='M20 0L20 40L20 40L20 80' stroke='#6CA5EC' stroke-width='2px'></path></svg></div>";
                             }
                         }

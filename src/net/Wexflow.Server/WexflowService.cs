@@ -3565,9 +3565,8 @@ namespace Wexflow.Server
                     var json = RequestStream.FromStream(Request.Body).AsString();
                     var o = JObject.Parse(json);
                     var username = o.Value<string>("username");
-                    var password = o.Value<string>("password");
 
-                    if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+                    if (string.IsNullOrWhiteSpace(username))
                     {
                         return Nancy.HttpStatusCode.BadRequest;
                     }
@@ -3579,12 +3578,13 @@ namespace Wexflow.Server
                     }
 
                     if (caller.UserProfile == Core.Db.UserProfile.Administrator &&
-                        targetUser.UserProfile == Core.Db.UserProfile.SuperAdministrator)
+                        (targetUser.UserProfile == Core.Db.UserProfile.SuperAdministrator ||
+                         targetUser.UserProfile == Core.Db.UserProfile.Administrator))
                     {
                         return Nancy.HttpStatusCode.Unauthorized;
                     }
 
-                    WexflowServer.WexflowEngine.DeleteUser(username, password);
+                    WexflowServer.WexflowEngine.DeleteUser(username, targetUser.Password);
 
                     var resStr = JsonConvert.SerializeObject(true);
                     var resBytes = Encoding.UTF8.GetBytes(resStr);

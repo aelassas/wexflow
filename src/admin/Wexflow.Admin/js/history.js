@@ -119,7 +119,7 @@
                             window.logout();
                         };
 
-                        document.getElementById("spn-username").innerHTML = " (" + u.Username + ")";
+                        document.getElementById("spn-username").textContent = " (" + (u.Username ?? "") + ")";
 
                         window.Common.get(uri + "/history-entry-status-date-min",
                             function (dateMin) {
@@ -286,14 +286,19 @@
                     let val = data[i];
                     let lt = window.Common.launchType(val.LaunchType);
                     let entryStatus = window.Common.status(language, val.Status);
+                    let escId = window.Common.escape(String(val.Id ?? ""));
+                    let escStatusDate = window.Common.escape(String(val.StatusDate ?? ""));
+                    let escWorkflowId = window.Common.escape(String(val.WorkflowId ?? ""));
+                    let escName = window.Common.escape(String(val.Name ?? ""));
+                    let escDesc = window.Common.escape(String(val.Description ?? ""));
                     items.push("<tr>"
-                        + "<input type='hidden' class='entryId' value='" + val.Id + "'>"
+                        + "<input type='hidden' class='entryId' value='" + escId + "'>"
                         + "<td class='status'>" + entryStatus + "</td>"
-                        + "<td class='date'>" + val.StatusDate + "</td>"
-                        + "<td class='id' title='" + val.WorkflowId + "'>" + val.WorkflowId + "</td>"
-                        + "<td class='name'>" + val.Name + "</td>"
+                        + "<td class='date'>" + escStatusDate + "</td>"
+                        + "<td class='id' title='" + escWorkflowId + "'>" + escWorkflowId + "</td>"
+                        + "<td class='name'>" + escName + "</td>"
                         + "<td class='lt'>" + lt + "</td>"
-                        + "<td class='desc' title='" + val.Description + "'>" + val.Description + "</td>"
+                        + "<td class='desc' title='" + escDesc + "'>" + escDesc + "</td>"
                         + "</tr>");
                 }
 

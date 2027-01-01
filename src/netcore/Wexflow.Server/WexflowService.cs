@@ -3432,9 +3432,8 @@ namespace Wexflow.Server
                     var json = await GetBodyAsync(context);
                     var o = JObject.Parse(json);
                     var username = o.Value<string>("username");
-                    var password = o.Value<string>("password");
 
-                    if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+                    if (string.IsNullOrWhiteSpace(username))
                     {
                         context.Response.StatusCode = StatusCodes.Status400BadRequest;
                         return;
@@ -3448,13 +3447,14 @@ namespace Wexflow.Server
                     }
 
                     if (caller.UserProfile == Core.Db.UserProfile.Administrator &&
-                        targetUser.UserProfile == Core.Db.UserProfile.SuperAdministrator)
+                        (targetUser.UserProfile == Core.Db.UserProfile.SuperAdministrator ||
+                         targetUser.UserProfile == Core.Db.UserProfile.Administrator))
                     {
                         await Unauthorized(context);
                         return;
                     }
 
-                    WexflowServer.WexflowEngine.DeleteUser(username, password);
+                    WexflowServer.WexflowEngine.DeleteUser(username, targetUser.Password);
                     await WriteTrue(context);
                 }
                 catch (Exception e)

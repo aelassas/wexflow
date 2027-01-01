@@ -96,7 +96,6 @@
     <Content Include="assets\twitterorange.svg" />
     <Content Include="css\bootstrap-toggle.min.css" />
     <Content Include="css\bootstrap.min.css" />
-    <Content Include="css\editor.min.css" />
     <Content Include="css\designer.css" />
     <Content Include="css\flowy.css" />
     <Content Include="css\forgot-password.css" />
@@ -190,7 +189,6 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="css\dashboard.css" />
-    <Content Include="css\editor.css" />
     <Content Include="css\images\ui-icons_444444_256x240.png" />
     <Content Include="css\images\ui-icons_555555_256x240.png" />
     <Content Include="css\images\ui-icons_777620_256x240.png" />
@@ -202,7 +200,6 @@
     <Content Include="css\manager.css" />
     <Content Include="css\vs2015.css" />
     <Content Include="dashboard.html" />
-    <Content Include="editor.html" />
     <Content Include="history.html" />
     <Content Include="images\disapproved-small.png" />
     <Content Include="images\disapproved.png" />
@@ -225,7 +222,6 @@
     <Content Include="js\utils\common.js" />
     <Content Include="js\libs\cytoscape-dagre.min.js" />
     <Content Include="js\dashboard.js" />
-    <Content Include="js\editor.js" />
     <Content Include="js\libs\ace\highlight.pack.js" />
     <Content Include="js\history.js" />
     <Content Include="js\libs\jquery.min.js" />

@@ -83,7 +83,7 @@
                         lnkProfiles.style.display = "inline";
                         lnkNotifications.style.display = "inline";
 
-                        document.getElementById("spn-username").innerHTML = " (" + u.Username + ")";
+                        document.getElementById("spn-username").textContent = " (" + (u.Username ?? "") + ")";
 
                         if (hasNotifications === true) {
                             imgNotifications.src = "images/notification-active.png";
@@ -131,11 +131,12 @@
                         tr = "<tr>";
                     }
 
+                    let escId = window.Common.escape(String(val.Id ?? ""));
+                    let escUsername = window.Common.escape(String(val.Username ?? ""));
                     items.push(
                         tr
-                        + "<td class='userid'>" + val.Id + "</td>"
-                        + "<td class='username'>" + val.Username + "</td>"
-                        //+ "<td class='userprofile'>" + userProfileToText(val.UserProfile) + "</td>"
+                        + "<td class='userid'>" + escId + "</td>"
+                        + "<td class='username'>" + escUsername + "</td>"
                         + "</tr>"
                     );
                 }
@@ -233,15 +234,18 @@
                 for (let i = 0; i < data.length; i++) {
                     let val = data[i];
                     workflows[val.Id] = val;
-                    let lt = launchType(val.LaunchType);
+                    let escId = window.Common.escape(String(val.Id ?? ""));
+                    let escName = window.Common.escape(String(val.Name ?? ""));
+                    let escDesc = window.Common.escape(String(val.Description ?? ""));
+                    let lt = window.Common.escape(String(launchType(val.LaunchType)));
                     items.push("<tr>"
                         + "<td class='wf-check'><input type='checkbox'></td>"
-                        + "<td class='wf-id' title='" + val.Id + "'>" + val.Id + "</td>"
-                        + "<td class='wf-n' title='" + val.Name + "'>" + val.Name + "</td>"
+                        + "<td class='wf-id' title='" + escId + "'>" + escId + "</td>"
+                        + "<td class='wf-n' title='" + escName + "'>" + escName + "</td>"
                         + "<td class='wf-lt'>" + lt + "</td>"
                         + "<td class='wf-e'><input type='checkbox' readonly disabled " + (val.IsEnabled ? "checked" : "") + "></input></td>"
                         + "<td class='wf-a'><input type='checkbox' readonly disabled " + (val.IsApproval ? "checked" : "") + "></input></td>"
-                        + "<td class='wf-d' title='" + val.Description + "'>" + val.Description + "</td>"
+                        + "<td class='wf-d' title='" + escDesc + "'>" + escDesc + "</td>"
                         + "</tr>");
 
                 }

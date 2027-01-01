@@ -118,7 +118,7 @@
                             imgNotifications.src = "images/notification.png";
                         }
 
-                        document.getElementById("spn-username").innerHTML = " (" + u.Username + ")";
+                        document.getElementById("spn-username").textContent = " (" + (u.Username ?? "") + ")";
 
                         btnLogout.onclick = function () {
                             window.logout();
@@ -166,10 +166,12 @@
                         tr = "<tr>";
                     }
 
+                    let escId = window.Common.escape(String(val.Id ?? ""));
+                    let escUsername = window.Common.escape(String(val.Username ?? ""));
                     items.push(
                         tr
-                        + "<td class='userid'>" + val.Id + "</td>"
-                        + "<td class='username'>" + val.Username + "</td>"
+                        + "<td class='userid'>" + escId + "</td>"
+                        + "<td class='username'>" + escUsername + "</td>"
                         + "<td class='userprofile'>" + userProfileToText(val.UserProfile) + "</td>"
                         + "</tr>"
                     );
@@ -446,34 +448,32 @@
     };
 
     deleteAction.onclick = function () {
+        if (selectedUsername === logedinUser ||
+            (logedinUserProfile === 1 && (selectedUserProfile === 0 || selectedUserProfile === 1))) {
+            return;
+        }
+
         let r = confirm(language.get("confirm-user-delete"));
 
         if (r === true) {
-            if (selectedUsername !== logedinUser) {
-
-                window.Common.get(uri + "/user?username=" + encodeURIComponent(selectedUsername),
-                    function (u) {
-                        window.Common.post(uri + "/delete-user",
-                            function (val) {
-                                if (val === true) {
-                                    window.Common.toastSuccess(language.get("toast-user-deleted"));
-                                    loadUsers();
-                                    divUserActions.style.display = "none";
-                                    divUserProfile.style.display = "none";
-                                } else {
-                                    window.Common.toastError(language.get("toast-user-delete-error"));
-                                }
-                            },
-                            function () { },
-                            {
-                                username: selectedUsername,
-                                password: oldPasswordText.value
-                            });
-                    },
-                    function () { });
-            }
+            window.Common.post(uri + "/delete-user",
+                function (val) {
+                    if (val === true) {
+                        window.Common.toastSuccess(language.get("toast-user-deleted"));
+                        loadUsers();
+                        divUserActions.style.display = "none";
+                        divUserProfile.style.display = "none";
+                    } else {
+                        window.Common.toastError(language.get("toast-user-delete-error"));
+                    }
+                },
+                function () {
+                    window.Common.toastError(language.get("toast-user-delete-error"));
+                },
+                {
+                    username: selectedUsername
+                });
         }
-
     };
 
     //confirmPasswordText.onkeyup = function(e) {
@@ -664,10 +664,10 @@
                                                                         window.deleteUser();
                                                                         window.authorize(txtUsername.value, user.Password, user.UserProfile);
 
-                                                                        btnLogout.innerHTML = "Logout (" + txtUsername.value + ")";
+                                                                        btnLogout.textContent = "Logout (" + txtUsername.value + ")";
                                                                     }
 
-                                                                    selectedUsernameTd.innerHTML = txtUsername.value;
+                                                                    selectedUsernameTd.textContent = txtUsername.value;
 
                                                                     if (logedinUser === selectedUsername) {
                                                                         logedinUser = txtUsername.value;
@@ -753,16 +753,14 @@
                     window.Common.get(uri + "/user?username=" + encodeURIComponent(txtUsername.value),
                         function (user) {
                             if (logedinUser === selectedUsername) {
-                                //btnLogout.innerHTML = "Logout (" + txtUsername.value + ")";
-                                document.getElementById("spn-username").innerHTML = " (" + txtUsername.Username + ")";
+                                document.getElementById("spn-username").textContent = " (" + txtUsername.value + ")";
 
                                 window.deleteUser();
                                 window.authorize(txtUsername.value, user.Password, user.UserProfile);
-
                             }
                             window.Common.toastSuccess(language.get("toast-user-updated"));
-                            selectedUsernameTd.innerHTML = txtUsername.value;
-                            selectedUserProfileTd.innerHTML = userProfileToText(user.UserProfile);
+                            selectedUsernameTd.textContent = txtUsername.value;
+                            selectedUserProfileTd.textContent = userProfileToText(user.UserProfile);
 
                             if (logedinUser === selectedUsername) {
                                 logedinUser = txtUsername.value;

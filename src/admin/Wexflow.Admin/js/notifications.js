@@ -86,7 +86,8 @@
                             btnLogout.onclick = function () {
                                 window.logout();
                             };
-                            document.getElementById("spn-username").innerHTML = " (" + u.Username + ")";
+
+                            document.getElementById("spn-username").textContent = " (" + (u.Username ?? "") + ")";
 
                             searchText.onkeyup = function (event) {
                                 event.preventDefault();
@@ -117,14 +118,17 @@
             let items = [];
             for (let i = 0; i < notifications.length; i++) {
                 let notification = notifications[i];
+                let escId = window.Common.escape(String(notification.Id ?? ""));
+                let escAssignedBy = window.Common.escape(String(notification.AssignedBy ?? ""));
+                let escAssignedOn = window.Common.escape(String(notification.AssignedOn ?? ""));
+                let escMessage = window.Common.escape(String(notification.Message ?? ""));
                 items.push("<tr>"
                     + "<td class='check'><input type='checkbox'></td>"
-                    + "<td class='id'>" + notification.Id + "</td>"
-                    + "<td class='assigned-by " + (notification.IsRead === false ? "bold" : "") + "'>" + notification.AssignedBy + "</td>"
-                    + "<td class='assigned-on " + (notification.IsRead === false ? "bold" : "") + "'>" + notification.AssignedOn + "</td>"
-                    + "<td class='message " + (notification.IsRead === false ? "bold" : "") + "'>" + notification.Message + "</td>"
+                    + "<td class='id'>" + escId + "</td>"
+                    + "<td class='assigned-by " + (notification.IsRead === false ? "bold" : "") + "'>" + escAssignedBy + "</td>"
+                    + "<td class='assigned-on " + (notification.IsRead === false ? "bold" : "") + "'>" + escAssignedOn + "</td>"
+                    + "<td class='message " + (notification.IsRead === false ? "bold" : "") + "'>" + escMessage + "</td>"
                     + "</tr>");
-
             }
 
             let table = "<table id='notifications-table' class='table'>"
