@@ -1,5 +1,5 @@
 #define MyAppName "Wexflow"
-#define MyAppVersion "10.9"
+#define MyAppVersion "11.0"
 #define MyAppPublisher "Akram El Assas"
 #define MyAppPublisherURL "https://wexflow.github.io/"
 #define MyAppExeName "Wexflow.Clients.Manager.exe"

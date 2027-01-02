@@ -1,6 +1,6 @@
 ::@echo off
 
-set version=10.9
+set version=11.0
 set dst=wexflow
 set zip=wexflow-%version%-macos-netcore.zip
 set dstDir=.\%dst%

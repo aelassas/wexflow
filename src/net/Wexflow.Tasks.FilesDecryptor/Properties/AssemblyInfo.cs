@@ -30,6 +30,6 @@ using System.Runtime.InteropServices;
 //
 // Vous pouvez spécifier toutes les valeurs ou indiquer les numéros de build et de révision par défaut
 // en utilisant '*', comme indiqué ci-dessous :
-// [assembly: AssemblyVersion("10.9.0.0")]
-[assembly: AssemblyVersion("10.9.0.0")]
-[assembly: AssemblyFileVersion("10.9.0.0")]
+// [assembly: AssemblyVersion("11.0.0.0")]
+[assembly: AssemblyVersion("11.0.0.0")]
+[assembly: AssemblyFileVersion("11.0.0.0")]
