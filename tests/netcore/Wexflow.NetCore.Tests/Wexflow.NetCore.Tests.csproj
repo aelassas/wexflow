@@ -29,6 +29,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\..\src\netcore\Wexflow.Core.Db.SQLite\Wexflow.Core.Db.SQLite.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Server\Wexflow.Server.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.Approval\Wexflow.Tasks.Approval.csproj" />
     <ProjectReference Include="..\..\..\src\netcore\Wexflow.Tasks.CsvToJson\Wexflow.Tasks.CsvToJson.csproj" />

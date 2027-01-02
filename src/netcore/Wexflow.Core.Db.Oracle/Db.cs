@@ -1,7 +1,6 @@
 ﻿using Oracle.ManagedDataAccess.Client;
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 
 namespace Wexflow.Core.Db.Oracle
@@ -9,8 +8,6 @@ namespace Wexflow.Core.Db.Oracle
     public sealed class Db : Core.Db.Db
     {
         private static readonly object _padlock = new object();
-        private const string DATE_TIME_FORMAT = "yyyy-MM-dd HH:mm:ss.fff";
-        private const int CHUNK_SIZE = 2000;
 
         private static string _connectionString;
 
@@ -28,6 +25,38 @@ namespace Wexflow.Core.Db.Oracle
             helper.CreateTableIfNotExists(Core.Db.Record.DOCUMENT_NAME, Record.TABLE_STRUCT);
             helper.CreateTableIfNotExists(Core.Db.Notification.DOCUMENT_NAME, Notification.TABLE_STRUCT);
             helper.CreateTableIfNotExists(Core.Db.Approver.DOCUMENT_NAME, Approver.TABLE_STRUCT);
+        }
+
+        private static int[] ParseIds(string[] ids, string paramName)
+        {
+            var parsedIds = new int[ids.Length];
+
+            for (var i = 0; i < ids.Length; i++)
+            {
+                if (!int.TryParse(ids[i], out var parsed))
+                {
+                    throw new ArgumentException("Invalid id.", paramName);
+                }
+
+                parsedIds[i] = parsed;
+            }
+
+            return parsedIds;
+        }
+
+        private static string AddIdParameters(OracleCommand command, int[] ids)
+        {
+            var builder = new StringBuilder("(");
+
+            for (var i = 0; i < ids.Length; i++)
+            {
+                var paramName = ":id" + i;
+                _ = builder.Append(paramName);
+                _ = i < ids.Length - 1 ? builder.Append(", ") : builder.Append(')');
+                _ = command.Parameters.Add(new OracleParameter(paramName, ids[i]));
+            }
+
+            return builder.ToString();
         }
 
         public override void Init()
@@ -59,16 +88,19 @@ namespace Wexflow.Core.Db.Oracle
                     + StatusCount.COLUMN_NAME_DISABLED_COUNT + ", "
                     + StatusCount.COLUMN_NAME_STOPPED_COUNT + ", "
                     + StatusCount.COLUMN_NAME_REJECTED_COUNT + ") VALUES("
-                    + statusCount.PendingCount + ", "
-                    + statusCount.RunningCount + ", "
-                    + statusCount.DoneCount + ", "
-                    + statusCount.FailedCount + ", "
-                    + statusCount.WarningCount + ", "
-                    + statusCount.DisabledCount + ", "
-                    + statusCount.StoppedCount + ", "
-                    + statusCount.RejectedCount + ")"
+                    + ":pendingCount, :runningCount, :doneCount, :failedCount, "
+                    + ":warningCount, :disabledCount, :stoppedCount, :rejectedCount)"
                     , conn))
                 {
+                    command.BindByName = true;
+                    _ = command.Parameters.Add(new OracleParameter(":pendingCount", statusCount.PendingCount));
+                    _ = command.Parameters.Add(new OracleParameter(":runningCount", statusCount.RunningCount));
+                    _ = command.Parameters.Add(new OracleParameter(":doneCount", statusCount.DoneCount));
+                    _ = command.Parameters.Add(new OracleParameter(":failedCount", statusCount.FailedCount));
+                    _ = command.Parameters.Add(new OracleParameter(":warningCount", statusCount.WarningCount));
+                    _ = command.Parameters.Add(new OracleParameter(":disabledCount", statusCount.DisabledCount));
+                    _ = command.Parameters.Add(new OracleParameter(":stoppedCount", statusCount.StoppedCount));
+                    _ = command.Parameters.Add(new OracleParameter(":rejectedCount", statusCount.RejectedCount));
                     _ = command.ExecuteNonQuery();
                 }
             }
@@ -102,10 +134,13 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("SELECT COUNT(*) FROM " + Core.Db.UserWorkflow.DOCUMENT_NAME
-                        + " WHERE " + UserWorkflow.COLUMN_NAME_USER_ID + "=" + int.Parse(userId)
-                        + " AND " + UserWorkflow.COLUMN_NAME_WORKFLOW_ID + "=" + int.Parse(workflowId)
+                        + " WHERE " + UserWorkflow.COLUMN_NAME_USER_ID + " = :userId"
+                        + " AND " + UserWorkflow.COLUMN_NAME_WORKFLOW_ID + " = :workflowId"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":userId", int.Parse(userId)));
+                        _ = command.Parameters.Add(new OracleParameter(":workflowId", int.Parse(workflowId)));
                         var count = Convert.ToInt64((decimal)command.ExecuteScalar());
 
                         return count > 0;
@@ -155,10 +190,13 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("DELETE FROM " + Core.Db.User.DOCUMENT_NAME
-                        + " WHERE " + User.COLUMN_NAME_USERNAME + " = '" + username + "'"
-                        + " AND " + User.COLUMN_NAME_PASSWORD + " = '" + password + "'"
+                        + " WHERE " + User.COLUMN_NAME_USERNAME + " = :username"
+                        + " AND " + User.COLUMN_NAME_PASSWORD + " = :password"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":username", username ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":password", password ?? string.Empty));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -174,8 +212,10 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("DELETE FROM " + Core.Db.UserWorkflow.DOCUMENT_NAME
-                        + " WHERE " + UserWorkflow.COLUMN_NAME_USER_ID + " = " + int.Parse(userId), conn))
+                        + " WHERE " + UserWorkflow.COLUMN_NAME_USER_ID + " = :userId", conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":userId", int.Parse(userId)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -191,8 +231,10 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("DELETE FROM " + Core.Db.UserWorkflow.DOCUMENT_NAME
-                        + " WHERE " + UserWorkflow.COLUMN_NAME_WORKFLOW_ID + " = " + int.Parse(workflowDbId), conn))
+                        + " WHERE " + UserWorkflow.COLUMN_NAME_WORKFLOW_ID + " = :workflowDbId", conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":workflowDbId", int.Parse(workflowDbId)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -208,8 +250,10 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("DELETE FROM " + Core.Db.Workflow.DOCUMENT_NAME
-                        + " WHERE " + Workflow.COLUMN_NAME_ID + " = " + int.Parse(id), conn))
+                        + " WHERE " + Workflow.COLUMN_NAME_ID + " = :id", conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":id", int.Parse(id)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -220,22 +264,24 @@ namespace Wexflow.Core.Db.Oracle
         {
             lock (_padlock)
             {
+                if (ids == null || ids.Length == 0)
+                {
+                    return;
+                }
+
+                var parsedIds = ParseIds(ids, nameof(ids));
+
                 using (var conn = new OracleConnection(_connectionString))
                 {
                     conn.Open();
 
-                    var builder = new StringBuilder("(");
-
-                    for (var i = 0; i < ids.Length; i++)
+                    using (var command = new OracleCommand())
                     {
-                        var id = ids[i];
-                        _ = builder.Append(id);
-                        _ = i < ids.Length - 1 ? builder.Append(", ") : builder.Append(')');
-                    }
-
-                    using (var command = new OracleCommand("DELETE FROM " + Core.Db.Workflow.DOCUMENT_NAME
-                        + " WHERE " + Workflow.COLUMN_NAME_ID + " IN " + builder, conn))
-                    {
+                        command.Connection = conn;
+                        command.BindByName = true;
+                        var inClause = AddIdParameters(command, parsedIds);
+                        command.CommandText = "DELETE FROM " + Core.Db.Workflow.DOCUMENT_NAME
+                            + " WHERE " + Workflow.COLUMN_NAME_ID + " IN " + inClause;
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -260,11 +306,15 @@ namespace Wexflow.Core.Db.Oracle
                         + User.COLUMN_NAME_CREATED_ON + ", "
                         + User.COLUMN_NAME_MODIFIED_ON
                         + " FROM " + Core.Db.User.DOCUMENT_NAME
-                        + " WHERE " + "(LOWER(" + User.COLUMN_NAME_USERNAME + ")" + " LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
-                        + " AND " + User.COLUMN_NAME_USER_PROFILE + " = " + (int)UserProfile.Administrator + ")"
+                        + " WHERE " + "(LOWER(" + User.COLUMN_NAME_USERNAME + ")" + " LIKE :keyword"
+                        + " AND " + User.COLUMN_NAME_USER_PROFILE + " = :userProfile)"
                         + " ORDER BY " + User.COLUMN_NAME_USERNAME + (uo == UserOrderBy.UsernameAscending ? " ASC" : " DESC")
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":keyword", "%" + (keyword ?? string.Empty).ToLower() + "%"));
+                        _ = command.Parameters.Add(new OracleParameter(":userProfile", (int)UserProfile.Administrator));
+
                         using (var reader = command.ExecuteReader())
                         {
                             while (reader.Read())
@@ -357,9 +407,9 @@ namespace Wexflow.Core.Db.Oracle
                         + Entry.COLUMN_NAME_WORKFLOW_ID + ", "
                         + Entry.COLUMN_NAME_JOB_ID
                         + " FROM " + Core.Db.Entry.DOCUMENT_NAME
-                        + " WHERE " + "(LOWER(" + Entry.COLUMN_NAME_NAME + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
-                        + " OR " + "LOWER(" + Entry.COLUMN_NAME_DESCRIPTION + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%')"
-                        + " AND (" + Entry.COLUMN_NAME_STATUS_DATE + " BETWEEN TO_TIMESTAMP('" + from.ToString(DATE_TIME_FORMAT) + "', 'YYYY-MM-DD HH24:MI:SS.FF') AND TO_TIMESTAMP('" + to.ToString(DATE_TIME_FORMAT) + "', 'YYYY-MM-DD HH24:MI:SS.FF'))"
+                        + " WHERE " + "(LOWER(" + Entry.COLUMN_NAME_NAME + ") LIKE :keyword"
+                        + " OR " + "LOWER(" + Entry.COLUMN_NAME_DESCRIPTION + ") LIKE :keyword)"
+                        + " AND (" + Entry.COLUMN_NAME_STATUS_DATE + " BETWEEN :fromDate AND :toDate)"
                         + " ORDER BY ");
 
                     switch (eo)
@@ -428,26 +478,35 @@ namespace Wexflow.Core.Db.Oracle
                             break;
                     }
 
-                    _ = sqlBuilder.Append(" OFFSET ").Append((page - 1) * entriesCount).Append(" ROWS FETCH NEXT ").Append(entriesCount).Append(" ROWS ONLY");
+                    _ = sqlBuilder.Append(" OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY");
 
                     using (var command = new OracleCommand(sqlBuilder.ToString(), conn))
-                    using (var reader = command.ExecuteReader())
                     {
-                        while (reader.Read())
-                        {
-                            var entry = new Entry
-                            {
-                                Id = Convert.ToInt64((decimal)reader[Entry.COLUMN_NAME_ID]),
-                                Name = reader[Entry.COLUMN_NAME_NAME] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_NAME],
-                                Description = reader[Entry.COLUMN_NAME_DESCRIPTION] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_DESCRIPTION],
-                                LaunchType = (LaunchType)Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_LAUNCH_TYPE]),
-                                Status = (Status)Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_STATUS]),
-                                StatusDate = (DateTime)reader[Entry.COLUMN_NAME_STATUS_DATE],
-                                WorkflowId = Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_WORKFLOW_ID]),
-                                JobId = reader[Entry.COLUMN_NAME_JOB_ID] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_JOB_ID]
-                            };
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":keyword", "%" + (keyword ?? string.Empty).ToLower() + "%"));
+                        _ = command.Parameters.Add(new OracleParameter(":fromDate", OracleDbType.TimeStamp) { Value = from });
+                        _ = command.Parameters.Add(new OracleParameter(":toDate", OracleDbType.TimeStamp) { Value = to });
+                        _ = command.Parameters.Add(new OracleParameter(":offset", (page - 1) * entriesCount));
+                        _ = command.Parameters.Add(new OracleParameter(":limit", entriesCount));
 
-                            entries.Add(entry);
+                        using (var reader = command.ExecuteReader())
+                        {
+                            while (reader.Read())
+                            {
+                                var entry = new Entry
+                                {
+                                    Id = Convert.ToInt64((decimal)reader[Entry.COLUMN_NAME_ID]),
+                                    Name = reader[Entry.COLUMN_NAME_NAME] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_NAME],
+                                    Description = reader[Entry.COLUMN_NAME_DESCRIPTION] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_DESCRIPTION],
+                                    LaunchType = (LaunchType)Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_LAUNCH_TYPE]),
+                                    Status = (Status)Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_STATUS]),
+                                    StatusDate = (DateTime)reader[Entry.COLUMN_NAME_STATUS_DATE],
+                                    WorkflowId = Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_WORKFLOW_ID]),
+                                    JobId = reader[Entry.COLUMN_NAME_JOB_ID] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_JOB_ID]
+                                };
+
+                                entries.Add(entry);
+                            }
                         }
                     }
                 }
@@ -466,10 +525,14 @@ namespace Wexflow.Core.Db.Oracle
 
                     using (var command = new OracleCommand("SELECT COUNT(*)"
                         + " FROM " + Core.Db.Entry.DOCUMENT_NAME
-                        + " WHERE " + "(LOWER(" + Entry.COLUMN_NAME_NAME + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
-                        + " OR " + "LOWER(" + Entry.COLUMN_NAME_DESCRIPTION + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%')"
-                        + " AND (" + Entry.COLUMN_NAME_STATUS_DATE + " BETWEEN TO_TIMESTAMP('" + from.ToString(DATE_TIME_FORMAT) + "', 'YYYY-MM-DD HH24:MI:SS.FF') AND TO_TIMESTAMP('" + to.ToString(DATE_TIME_FORMAT) + "', 'YYYY-MM-DD HH24:MI:SS.FF'))", conn))
+                        + " WHERE " + "(LOWER(" + Entry.COLUMN_NAME_NAME + ") LIKE :keyword"
+                        + " OR " + "LOWER(" + Entry.COLUMN_NAME_DESCRIPTION + ") LIKE :keyword)"
+                        + " AND (" + Entry.COLUMN_NAME_STATUS_DATE + " BETWEEN :fromDate AND :toDate)", conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":keyword", "%" + (keyword ?? string.Empty).ToLower() + "%"));
+                        _ = command.Parameters.Add(new OracleParameter(":fromDate", OracleDbType.TimeStamp) { Value = from });
+                        _ = command.Parameters.Add(new OracleParameter(":toDate", OracleDbType.TimeStamp) { Value = to });
                         var count = (decimal)command.ExecuteScalar();
 
                         return Convert.ToInt64(count);
@@ -496,26 +559,31 @@ namespace Wexflow.Core.Db.Oracle
                         + Entry.COLUMN_NAME_WORKFLOW_ID + ", "
                         + Entry.COLUMN_NAME_JOB_ID
                         + " FROM " + Core.Db.Entry.DOCUMENT_NAME
-                        + " WHERE " + Entry.COLUMN_NAME_WORKFLOW_ID + " = " + workflowId
+                        + " WHERE " + Entry.COLUMN_NAME_WORKFLOW_ID + " = :workflowId"
                         + " ORDER BY " + Entry.COLUMN_NAME_STATUS_DATE + " DESC"
                         , conn))
-                    using (var reader = command.ExecuteReader())
                     {
-                        if (reader.Read())
-                        {
-                            var entry = new Entry
-                            {
-                                Id = Convert.ToInt64((decimal)reader[Entry.COLUMN_NAME_ID]),
-                                Name = reader[Entry.COLUMN_NAME_NAME] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_NAME],
-                                Description = reader[Entry.COLUMN_NAME_DESCRIPTION] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_DESCRIPTION],
-                                LaunchType = (LaunchType)Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_LAUNCH_TYPE]),
-                                Status = (Status)Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_STATUS]),
-                                StatusDate = (DateTime)reader[Entry.COLUMN_NAME_STATUS_DATE],
-                                WorkflowId = Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_WORKFLOW_ID]),
-                                JobId = reader[Entry.COLUMN_NAME_JOB_ID] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_JOB_ID]
-                            };
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":workflowId", workflowId));
 
-                            return entry;
+                        using (var reader = command.ExecuteReader())
+                        {
+                            if (reader.Read())
+                            {
+                                var entry = new Entry
+                                {
+                                    Id = Convert.ToInt64((decimal)reader[Entry.COLUMN_NAME_ID]),
+                                    Name = reader[Entry.COLUMN_NAME_NAME] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_NAME],
+                                    Description = reader[Entry.COLUMN_NAME_DESCRIPTION] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_DESCRIPTION],
+                                    LaunchType = (LaunchType)Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_LAUNCH_TYPE]),
+                                    Status = (Status)Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_STATUS]),
+                                    StatusDate = (DateTime)reader[Entry.COLUMN_NAME_STATUS_DATE],
+                                    WorkflowId = Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_WORKFLOW_ID]),
+                                    JobId = reader[Entry.COLUMN_NAME_JOB_ID] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_JOB_ID]
+                                };
+
+                                return entry;
+                            }
                         }
                     }
                 }
@@ -542,25 +610,31 @@ namespace Wexflow.Core.Db.Oracle
                         + Entry.COLUMN_NAME_WORKFLOW_ID + ", "
                         + Entry.COLUMN_NAME_JOB_ID
                         + " FROM " + Core.Db.Entry.DOCUMENT_NAME
-                        + " WHERE (" + Entry.COLUMN_NAME_WORKFLOW_ID + " = " + workflowId
-                        + " AND " + Entry.COLUMN_NAME_JOB_ID + " = '" + jobId + "')", conn))
-                    using (var reader = command.ExecuteReader())
+                        + " WHERE (" + Entry.COLUMN_NAME_WORKFLOW_ID + " = :workflowId"
+                        + " AND " + Entry.COLUMN_NAME_JOB_ID + " = :jobId)", conn))
                     {
-                        if (reader.Read())
-                        {
-                            var entry = new Entry
-                            {
-                                Id = Convert.ToInt64((decimal)reader[Entry.COLUMN_NAME_ID]),
-                                Name = reader[Entry.COLUMN_NAME_NAME] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_NAME],
-                                Description = reader[Entry.COLUMN_NAME_DESCRIPTION] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_DESCRIPTION],
-                                LaunchType = (LaunchType)Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_LAUNCH_TYPE]),
-                                Status = (Status)Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_STATUS]),
-                                StatusDate = (DateTime)reader[Entry.COLUMN_NAME_STATUS_DATE],
-                                WorkflowId = Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_WORKFLOW_ID]),
-                                JobId = reader[Entry.COLUMN_NAME_JOB_ID] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_JOB_ID]
-                            };
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":workflowId", workflowId));
+                        _ = command.Parameters.Add(new OracleParameter(":jobId", jobId.ToString()));
 
-                            return entry;
+                        using (var reader = command.ExecuteReader())
+                        {
+                            if (reader.Read())
+                            {
+                                var entry = new Entry
+                                {
+                                    Id = Convert.ToInt64((decimal)reader[Entry.COLUMN_NAME_ID]),
+                                    Name = reader[Entry.COLUMN_NAME_NAME] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_NAME],
+                                    Description = reader[Entry.COLUMN_NAME_DESCRIPTION] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_DESCRIPTION],
+                                    LaunchType = (LaunchType)Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_LAUNCH_TYPE]),
+                                    Status = (Status)Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_STATUS]),
+                                    StatusDate = (DateTime)reader[Entry.COLUMN_NAME_STATUS_DATE],
+                                    WorkflowId = Convert.ToInt32((decimal)reader[Entry.COLUMN_NAME_WORKFLOW_ID]),
+                                    JobId = reader[Entry.COLUMN_NAME_JOB_ID] == DBNull.Value ? string.Empty : (string)reader[Entry.COLUMN_NAME_JOB_ID]
+                                };
+
+                                return entry;
+                            }
                         }
                     }
                 }
@@ -689,24 +763,29 @@ namespace Wexflow.Core.Db.Oracle
                         + HistoryEntry.COLUMN_NAME_STATUS_DATE + ", "
                         + HistoryEntry.COLUMN_NAME_WORKFLOW_ID
                         + " FROM " + Core.Db.HistoryEntry.DOCUMENT_NAME
-                        + " WHERE " + "LOWER(" + HistoryEntry.COLUMN_NAME_NAME + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
-                        + " OR " + "LOWER(" + HistoryEntry.COLUMN_NAME_DESCRIPTION + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'", conn))
-                    using (var reader = command.ExecuteReader())
+                        + " WHERE " + "LOWER(" + HistoryEntry.COLUMN_NAME_NAME + ") LIKE :keyword"
+                        + " OR " + "LOWER(" + HistoryEntry.COLUMN_NAME_DESCRIPTION + ") LIKE :keyword", conn))
                     {
-                        while (reader.Read())
-                        {
-                            var entry = new HistoryEntry
-                            {
-                                Id = Convert.ToInt64((decimal)reader[HistoryEntry.COLUMN_NAME_ID]),
-                                Name = reader[HistoryEntry.COLUMN_NAME_NAME] == DBNull.Value ? string.Empty : (string)reader[HistoryEntry.COLUMN_NAME_NAME],
-                                Description = reader[HistoryEntry.COLUMN_NAME_DESCRIPTION] == DBNull.Value ? string.Empty : (string)reader[HistoryEntry.COLUMN_NAME_DESCRIPTION],
-                                LaunchType = (LaunchType)Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_LAUNCH_TYPE]),
-                                Status = (Status)Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_STATUS]),
-                                StatusDate = (DateTime)reader[HistoryEntry.COLUMN_NAME_STATUS_DATE],
-                                WorkflowId = Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_WORKFLOW_ID]),
-                            };
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":keyword", "%" + (keyword ?? string.Empty).ToLower() + "%"));
 
-                            entries.Add(entry);
+                        using (var reader = command.ExecuteReader())
+                        {
+                            while (reader.Read())
+                            {
+                                var entry = new HistoryEntry
+                                {
+                                    Id = Convert.ToInt64((decimal)reader[HistoryEntry.COLUMN_NAME_ID]),
+                                    Name = reader[HistoryEntry.COLUMN_NAME_NAME] == DBNull.Value ? string.Empty : (string)reader[HistoryEntry.COLUMN_NAME_NAME],
+                                    Description = reader[HistoryEntry.COLUMN_NAME_DESCRIPTION] == DBNull.Value ? string.Empty : (string)reader[HistoryEntry.COLUMN_NAME_DESCRIPTION],
+                                    LaunchType = (LaunchType)Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_LAUNCH_TYPE]),
+                                    Status = (Status)Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_STATUS]),
+                                    StatusDate = (DateTime)reader[HistoryEntry.COLUMN_NAME_STATUS_DATE],
+                                    WorkflowId = Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_WORKFLOW_ID]),
+                                };
+
+                                entries.Add(entry);
+                            }
                         }
                     }
                 }
@@ -734,26 +813,33 @@ namespace Wexflow.Core.Db.Oracle
                         + HistoryEntry.COLUMN_NAME_STATUS_DATE + ", "
                         + HistoryEntry.COLUMN_NAME_WORKFLOW_ID
                         + " FROM " + Core.Db.HistoryEntry.DOCUMENT_NAME
-                        + " WHERE " + "LOWER(" + HistoryEntry.COLUMN_NAME_NAME + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
-                        + " OR " + "LOWER(" + HistoryEntry.COLUMN_NAME_DESCRIPTION + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
-                        + " OFFSET " + ((page - 1) * entriesCount) + " ROWS FETCH NEXT " + entriesCount + " ROWS ONLY"
+                        + " WHERE " + "LOWER(" + HistoryEntry.COLUMN_NAME_NAME + ") LIKE :keyword"
+                        + " OR " + "LOWER(" + HistoryEntry.COLUMN_NAME_DESCRIPTION + ") LIKE :keyword"
+                        + " OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"
                         , conn))
-                    using (var reader = command.ExecuteReader())
                     {
-                        while (reader.Read())
-                        {
-                            var entry = new HistoryEntry
-                            {
-                                Id = Convert.ToInt64((decimal)reader[HistoryEntry.COLUMN_NAME_ID]),
-                                Name = reader[HistoryEntry.COLUMN_NAME_NAME] == DBNull.Value ? string.Empty : (string)reader[HistoryEntry.COLUMN_NAME_NAME],
-                                Description = reader[HistoryEntry.COLUMN_NAME_DESCRIPTION] == DBNull.Value ? string.Empty : (string)reader[HistoryEntry.COLUMN_NAME_DESCRIPTION],
-                                LaunchType = (LaunchType)Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_LAUNCH_TYPE]),
-                                Status = (Status)Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_STATUS]),
-                                StatusDate = (DateTime)reader[HistoryEntry.COLUMN_NAME_STATUS_DATE],
-                                WorkflowId = Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_WORKFLOW_ID]),
-                            };
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":keyword", "%" + (keyword ?? string.Empty).ToLower() + "%"));
+                        _ = command.Parameters.Add(new OracleParameter(":offset", (page - 1) * entriesCount));
+                        _ = command.Parameters.Add(new OracleParameter(":limit", entriesCount));
 
-                            entries.Add(entry);
+                        using (var reader = command.ExecuteReader())
+                        {
+                            while (reader.Read())
+                            {
+                                var entry = new HistoryEntry
+                                {
+                                    Id = Convert.ToInt64((decimal)reader[HistoryEntry.COLUMN_NAME_ID]),
+                                    Name = reader[HistoryEntry.COLUMN_NAME_NAME] == DBNull.Value ? string.Empty : (string)reader[HistoryEntry.COLUMN_NAME_NAME],
+                                    Description = reader[HistoryEntry.COLUMN_NAME_DESCRIPTION] == DBNull.Value ? string.Empty : (string)reader[HistoryEntry.COLUMN_NAME_DESCRIPTION],
+                                    LaunchType = (LaunchType)Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_LAUNCH_TYPE]),
+                                    Status = (Status)Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_STATUS]),
+                                    StatusDate = (DateTime)reader[HistoryEntry.COLUMN_NAME_STATUS_DATE],
+                                    WorkflowId = Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_WORKFLOW_ID]),
+                                };
+
+                                entries.Add(entry);
+                            }
                         }
                     }
                 }
@@ -780,9 +866,9 @@ namespace Wexflow.Core.Db.Oracle
                         + HistoryEntry.COLUMN_NAME_STATUS_DATE + ", "
                         + HistoryEntry.COLUMN_NAME_WORKFLOW_ID
                         + " FROM " + Core.Db.HistoryEntry.DOCUMENT_NAME
-                        + " WHERE " + "(LOWER(" + HistoryEntry.COLUMN_NAME_NAME + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
-                        + " OR " + "LOWER(" + HistoryEntry.COLUMN_NAME_DESCRIPTION + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%')"
-                        + " AND (" + HistoryEntry.COLUMN_NAME_STATUS_DATE + " BETWEEN TO_TIMESTAMP('" + from.ToString(DATE_TIME_FORMAT) + "', 'YYYY-MM-DD HH24:MI:SS.FF') AND TO_TIMESTAMP('" + to.ToString(DATE_TIME_FORMAT) + "', 'YYYY-MM-DD HH24:MI:SS.FF'))"
+                        + " WHERE " + "(LOWER(" + HistoryEntry.COLUMN_NAME_NAME + ") LIKE :keyword"
+                        + " OR " + "LOWER(" + HistoryEntry.COLUMN_NAME_DESCRIPTION + ") LIKE :keyword)"
+                        + " AND (" + HistoryEntry.COLUMN_NAME_STATUS_DATE + " BETWEEN :fromDate AND :toDate)"
                         + " ORDER BY ");
 
                     switch (heo)
@@ -851,25 +937,34 @@ namespace Wexflow.Core.Db.Oracle
                             break;
                     }
 
-                    _ = sqlBuilder.Append(" OFFSET ").Append((page - 1) * entriesCount).Append(" ROWS FETCH NEXT ").Append(entriesCount).Append(" ROWS ONLY");
+                    _ = sqlBuilder.Append(" OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY");
 
                     using (var command = new OracleCommand(sqlBuilder.ToString(), conn))
-                    using (var reader = command.ExecuteReader())
                     {
-                        while (reader.Read())
-                        {
-                            var entry = new HistoryEntry
-                            {
-                                Id = Convert.ToInt64((decimal)reader[HistoryEntry.COLUMN_NAME_ID]),
-                                Name = reader[HistoryEntry.COLUMN_NAME_NAME] == DBNull.Value ? string.Empty : (string)reader[HistoryEntry.COLUMN_NAME_NAME],
-                                Description = reader[HistoryEntry.COLUMN_NAME_DESCRIPTION] == DBNull.Value ? string.Empty : (string)reader[HistoryEntry.COLUMN_NAME_DESCRIPTION],
-                                LaunchType = (LaunchType)Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_LAUNCH_TYPE]),
-                                Status = (Status)Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_STATUS]),
-                                StatusDate = (DateTime)reader[HistoryEntry.COLUMN_NAME_STATUS_DATE],
-                                WorkflowId = Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_WORKFLOW_ID]),
-                            };
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":keyword", "%" + (keyword ?? string.Empty).ToLower() + "%"));
+                        _ = command.Parameters.Add(new OracleParameter(":fromDate", OracleDbType.TimeStamp) { Value = from });
+                        _ = command.Parameters.Add(new OracleParameter(":toDate", OracleDbType.TimeStamp) { Value = to });
+                        _ = command.Parameters.Add(new OracleParameter(":offset", (page - 1) * entriesCount));
+                        _ = command.Parameters.Add(new OracleParameter(":limit", entriesCount));
 
-                            entries.Add(entry);
+                        using (var reader = command.ExecuteReader())
+                        {
+                            while (reader.Read())
+                            {
+                                var entry = new HistoryEntry
+                                {
+                                    Id = Convert.ToInt64((decimal)reader[HistoryEntry.COLUMN_NAME_ID]),
+                                    Name = reader[HistoryEntry.COLUMN_NAME_NAME] == DBNull.Value ? string.Empty : (string)reader[HistoryEntry.COLUMN_NAME_NAME],
+                                    Description = reader[HistoryEntry.COLUMN_NAME_DESCRIPTION] == DBNull.Value ? string.Empty : (string)reader[HistoryEntry.COLUMN_NAME_DESCRIPTION],
+                                    LaunchType = (LaunchType)Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_LAUNCH_TYPE]),
+                                    Status = (Status)Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_STATUS]),
+                                    StatusDate = (DateTime)reader[HistoryEntry.COLUMN_NAME_STATUS_DATE],
+                                    WorkflowId = Convert.ToInt32((decimal)reader[HistoryEntry.COLUMN_NAME_WORKFLOW_ID]),
+                                };
+
+                                entries.Add(entry);
+                            }
                         }
                     }
                 }
@@ -888,9 +983,11 @@ namespace Wexflow.Core.Db.Oracle
 
                     using (var command = new OracleCommand("SELECT COUNT(*)"
                         + " FROM " + Core.Db.HistoryEntry.DOCUMENT_NAME
-                        + " WHERE " + "LOWER(" + HistoryEntry.COLUMN_NAME_NAME + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
-                        + " OR " + "LOWER(" + HistoryEntry.COLUMN_NAME_DESCRIPTION + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'", conn))
+                        + " WHERE " + "LOWER(" + HistoryEntry.COLUMN_NAME_NAME + ") LIKE :keyword"
+                        + " OR " + "LOWER(" + HistoryEntry.COLUMN_NAME_DESCRIPTION + ") LIKE :keyword", conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":keyword", "%" + (keyword ?? string.Empty).ToLower() + "%"));
                         var count = (decimal)command.ExecuteScalar();
 
                         return Convert.ToInt64(count);
@@ -909,10 +1006,14 @@ namespace Wexflow.Core.Db.Oracle
 
                     using (var command = new OracleCommand("SELECT COUNT(*)"
                         + " FROM " + Core.Db.HistoryEntry.DOCUMENT_NAME
-                        + " WHERE " + "(LOWER(" + HistoryEntry.COLUMN_NAME_NAME + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
-                        + " OR " + "LOWER(" + HistoryEntry.COLUMN_NAME_DESCRIPTION + ") LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%')"
-                        + " AND (" + HistoryEntry.COLUMN_NAME_STATUS_DATE + " BETWEEN TO_TIMESTAMP('" + from.ToString(DATE_TIME_FORMAT) + "', 'YYYY-MM-DD HH24:MI:SS.FF') AND TO_TIMESTAMP('" + to.ToString(DATE_TIME_FORMAT) + "', 'YYYY-MM-DD HH24:MI:SS.FF'))", conn))
+                        + " WHERE " + "(LOWER(" + HistoryEntry.COLUMN_NAME_NAME + ") LIKE :keyword"
+                        + " OR " + "LOWER(" + HistoryEntry.COLUMN_NAME_DESCRIPTION + ") LIKE :keyword)"
+                        + " AND (" + HistoryEntry.COLUMN_NAME_STATUS_DATE + " BETWEEN :fromDate AND :toDate)", conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":keyword", "%" + (keyword ?? string.Empty).ToLower() + "%"));
+                        _ = command.Parameters.Add(new OracleParameter(":fromDate", OracleDbType.TimeStamp) { Value = from });
+                        _ = command.Parameters.Add(new OracleParameter(":toDate", OracleDbType.TimeStamp) { Value = to });
                         var count = (decimal)command.ExecuteScalar();
 
                         return Convert.ToInt64(count);
@@ -987,15 +1088,20 @@ namespace Wexflow.Core.Db.Oracle
 
                     using (var command = new OracleCommand("SELECT " + User.COLUMN_NAME_PASSWORD
                         + " FROM " + Core.Db.User.DOCUMENT_NAME
-                        + " WHERE " + User.COLUMN_NAME_USERNAME + " = '" + (username ?? "").Replace("'", "''") + "'"
+                        + " WHERE " + User.COLUMN_NAME_USERNAME + " = :username"
                         , conn))
-                    using (var reader = command.ExecuteReader())
                     {
-                        if (reader.Read())
-                        {
-                            var password = (string)reader[User.COLUMN_NAME_PASSWORD];
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":username", username ?? string.Empty));
 
-                            return password;
+                        using (var reader = command.ExecuteReader())
+                        {
+                            if (reader.Read())
+                            {
+                                var password = (string)reader[User.COLUMN_NAME_PASSWORD];
+
+                                return password;
+                            }
                         }
                     }
                 }
@@ -1067,9 +1173,12 @@ namespace Wexflow.Core.Db.Oracle
                         + User.COLUMN_NAME_CREATED_ON + ", "
                         + User.COLUMN_NAME_MODIFIED_ON
                         + " FROM " + Core.Db.User.DOCUMENT_NAME
-                        + " WHERE " + User.COLUMN_NAME_USERNAME + " = '" + (username ?? "").Replace("'", "''") + "'"
+                        + " WHERE " + User.COLUMN_NAME_USERNAME + " = :username"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":username", username ?? string.Empty));
+
                         using (var reader = command.ExecuteReader())
                         {
                             if (reader.Read())
@@ -1111,9 +1220,12 @@ namespace Wexflow.Core.Db.Oracle
                         + User.COLUMN_NAME_CREATED_ON + ", "
                         + User.COLUMN_NAME_MODIFIED_ON
                         + " FROM " + Core.Db.User.DOCUMENT_NAME
-                        + " WHERE " + User.COLUMN_NAME_ID + " = '" + int.Parse(userId) + "'"
+                        + " WHERE " + User.COLUMN_NAME_ID + " = :userId"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":userId", int.Parse(userId)));
+
                         using (var reader = command.ExecuteReader())
                         {
                             if (reader.Read())
@@ -1200,25 +1312,30 @@ namespace Wexflow.Core.Db.Oracle
                         + User.COLUMN_NAME_CREATED_ON + ", "
                         + User.COLUMN_NAME_MODIFIED_ON
                         + " FROM " + Core.Db.User.DOCUMENT_NAME
-                        + " WHERE " + "LOWER(" + User.COLUMN_NAME_USERNAME + ")" + " LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
+                        + " WHERE " + "LOWER(" + User.COLUMN_NAME_USERNAME + ")" + " LIKE :keyword"
                         + " ORDER BY " + User.COLUMN_NAME_USERNAME + (uo == UserOrderBy.UsernameAscending ? " ASC" : " DESC")
                         , conn))
-                    using (var reader = command.ExecuteReader())
                     {
-                        while (reader.Read())
-                        {
-                            var user = new User
-                            {
-                                Id = Convert.ToInt64((decimal)reader[User.COLUMN_NAME_ID]),
-                                Username = (string)reader[User.COLUMN_NAME_USERNAME],
-                                Password = (string)reader[User.COLUMN_NAME_PASSWORD],
-                                Email = reader[User.COLUMN_NAME_EMAIL] == DBNull.Value ? string.Empty : (string)reader[User.COLUMN_NAME_EMAIL],
-                                UserProfile = (UserProfile)Convert.ToInt32((decimal)reader[User.COLUMN_NAME_USER_PROFILE]),
-                                CreatedOn = (DateTime)reader[User.COLUMN_NAME_CREATED_ON],
-                                ModifiedOn = reader[User.COLUMN_NAME_MODIFIED_ON] == DBNull.Value ? DateTime.MinValue : (DateTime)reader[User.COLUMN_NAME_MODIFIED_ON]
-                            };
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":keyword", "%" + (keyword ?? string.Empty).ToLower() + "%"));
 
-                            users.Add(user);
+                        using (var reader = command.ExecuteReader())
+                        {
+                            while (reader.Read())
+                            {
+                                var user = new User
+                                {
+                                    Id = Convert.ToInt64((decimal)reader[User.COLUMN_NAME_ID]),
+                                    Username = (string)reader[User.COLUMN_NAME_USERNAME],
+                                    Password = (string)reader[User.COLUMN_NAME_PASSWORD],
+                                    Email = reader[User.COLUMN_NAME_EMAIL] == DBNull.Value ? string.Empty : (string)reader[User.COLUMN_NAME_EMAIL],
+                                    UserProfile = (UserProfile)Convert.ToInt32((decimal)reader[User.COLUMN_NAME_USER_PROFILE]),
+                                    CreatedOn = (DateTime)reader[User.COLUMN_NAME_CREATED_ON],
+                                    ModifiedOn = reader[User.COLUMN_NAME_MODIFIED_ON] == DBNull.Value ? DateTime.MinValue : (DateTime)reader[User.COLUMN_NAME_MODIFIED_ON]
+                                };
+
+                                users.Add(user);
+                            }
                         }
                     }
                 }
@@ -1241,15 +1358,20 @@ namespace Wexflow.Core.Db.Oracle
                         + UserWorkflow.COLUMN_NAME_USER_ID + ", "
                         + UserWorkflow.COLUMN_NAME_WORKFLOW_ID
                         + " FROM " + Core.Db.UserWorkflow.DOCUMENT_NAME
-                        + " WHERE " + UserWorkflow.COLUMN_NAME_USER_ID + " = " + int.Parse(userId)
+                        + " WHERE " + UserWorkflow.COLUMN_NAME_USER_ID + " = :userId"
                         , conn))
-                    using (var reader = command.ExecuteReader())
                     {
-                        while (reader.Read())
-                        {
-                            var workflowId = Convert.ToInt64((decimal)reader[UserWorkflow.COLUMN_NAME_WORKFLOW_ID]);
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":userId", int.Parse(userId)));
 
-                            workflowIds.Add(workflowId.ToString());
+                        using (var reader = command.ExecuteReader())
+                        {
+                            while (reader.Read())
+                            {
+                                var workflowId = Convert.ToInt64((decimal)reader[UserWorkflow.COLUMN_NAME_WORKFLOW_ID]);
+
+                                workflowIds.Add(workflowId.ToString());
+                            }
                         }
                     }
                 }
@@ -1269,8 +1391,11 @@ namespace Wexflow.Core.Db.Oracle
                     using (var command = new OracleCommand("SELECT " + Workflow.COLUMN_NAME_ID + ", "
                         + Workflow.COLUMN_NAME_XML
                         + " FROM " + Core.Db.Workflow.DOCUMENT_NAME
-                        + " WHERE " + Workflow.COLUMN_NAME_ID + " = " + int.Parse(id), conn))
+                        + " WHERE " + Workflow.COLUMN_NAME_ID + " = :id", conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":id", int.Parse(id)));
+
                         using (var reader = command.ExecuteReader())
                         {
                             if (reader.Read())
@@ -1424,17 +1549,19 @@ namespace Wexflow.Core.Db.Oracle
                         + Entry.COLUMN_NAME_WORKFLOW_ID + ", "
                         + Entry.COLUMN_NAME_JOB_ID + ", "
                         + Entry.COLUMN_NAME_LOGS + ") VALUES("
-                        + "'" + (entry.Name ?? "").Replace("'", "''") + "'" + ", "
-                        + "'" + (entry.Description ?? "").Replace("'", "''") + "'" + ", "
-                        + (int)entry.LaunchType + ", "
-                        + "TO_TIMESTAMP('" + entry.StatusDate.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF'), "
-                        + (int)entry.Status + ", "
-                        + entry.WorkflowId + ", "
-                        + "'" + (entry.JobId ?? "") + "', "
-                        + ToClob(entry.Logs)
-                        + ")"
+                        + ":name, :description, :launchType, :statusDate, "
+                        + ":status, :workflowId, :jobId, :logs)"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":name", entry.Name ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":description", entry.Description ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":launchType", (int)entry.LaunchType));
+                        _ = command.Parameters.Add(new OracleParameter(":statusDate", OracleDbType.TimeStamp) { Value = entry.StatusDate });
+                        _ = command.Parameters.Add(new OracleParameter(":status", (int)entry.Status));
+                        _ = command.Parameters.Add(new OracleParameter(":workflowId", entry.WorkflowId));
+                        _ = command.Parameters.Add(new OracleParameter(":jobId", entry.JobId ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":logs", OracleDbType.Clob) { Value = entry.Logs ?? string.Empty });
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -1457,16 +1584,18 @@ namespace Wexflow.Core.Db.Oracle
                         + HistoryEntry.COLUMN_NAME_STATUS + ", "
                         + HistoryEntry.COLUMN_NAME_WORKFLOW_ID + ", "
                         + HistoryEntry.COLUMN_NAME_LOGS + ") VALUES("
-                        + "'" + (entry.Name ?? "").Replace("'", "''") + "'" + ", "
-                        + "'" + (entry.Description ?? "").Replace("'", "''") + "'" + ", "
-                        + (int)entry.LaunchType + ", "
-                        + "TO_TIMESTAMP('" + entry.StatusDate.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF'), "
-                        + (int)entry.Status + ", "
-                        + entry.WorkflowId + ", "
-                        + ToClob(entry.Logs)
-                        + ")"
+                        + ":name, :description, :launchType, :statusDate, "
+                        + ":status, :workflowId, :logs)"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":name", entry.Name ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":description", entry.Description ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":launchType", (int)entry.LaunchType));
+                        _ = command.Parameters.Add(new OracleParameter(":statusDate", OracleDbType.TimeStamp) { Value = entry.StatusDate });
+                        _ = command.Parameters.Add(new OracleParameter(":status", (int)entry.Status));
+                        _ = command.Parameters.Add(new OracleParameter(":workflowId", entry.WorkflowId));
+                        _ = command.Parameters.Add(new OracleParameter(":logs", OracleDbType.Clob) { Value = entry.Logs ?? string.Empty });
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -1488,14 +1617,16 @@ namespace Wexflow.Core.Db.Oracle
                         + User.COLUMN_NAME_EMAIL + ", "
                         + User.COLUMN_NAME_CREATED_ON + ", "
                         + User.COLUMN_NAME_MODIFIED_ON + ") VALUES("
-                        + "'" + (user.Username ?? "").Replace("'", "''") + "'" + ", "
-                        + "'" + (user.Password ?? "").Replace("'", "''") + "'" + ", "
-                        + (int)user.UserProfile + ", "
-                        + "'" + (user.Email ?? "").Replace("'", "''") + "'" + ", "
-                        + "TO_TIMESTAMP(" + "'" + DateTime.Now.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')" + ", "
-                        + (user.ModifiedOn == DateTime.MinValue ? "NULL" : ("TO_TIMESTAMP(" + "'" + user.ModifiedOn.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')")) + ")"
+                        + ":username, :password, :userProfile, :email, :createdOn, :modifiedOn)"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":username", user.Username ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":password", user.Password ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":userProfile", (int)user.UserProfile));
+                        _ = command.Parameters.Add(new OracleParameter(":email", user.Email ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":createdOn", OracleDbType.TimeStamp) { Value = DateTime.Now });
+                        _ = command.Parameters.Add(new OracleParameter(":modifiedOn", OracleDbType.TimeStamp) { Value = user.ModifiedOn == DateTime.MinValue ? (object)DBNull.Value : user.ModifiedOn });
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -1512,62 +1643,16 @@ namespace Wexflow.Core.Db.Oracle
 
                     using (var command = new OracleCommand("INSERT INTO " + Core.Db.UserWorkflow.DOCUMENT_NAME + "("
                         + UserWorkflow.COLUMN_NAME_USER_ID + ", "
-                        + UserWorkflow.COLUMN_NAME_WORKFLOW_ID + ") VALUES("
-                        + int.Parse(userWorkflow.UserId) + ", "
-                        + int.Parse(userWorkflow.WorkflowId) + ")"
+                        + UserWorkflow.COLUMN_NAME_WORKFLOW_ID + ") VALUES(:userId, :workflowId)"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":userId", int.Parse(userWorkflow.UserId)));
+                        _ = command.Parameters.Add(new OracleParameter(":workflowId", int.Parse(userWorkflow.WorkflowId)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
             }
-        }
-
-        private IEnumerable<string> ToChuncks(string str, int maxChunkSize)
-        {
-            lock (_padlock)
-            {
-                for (var i = 0; i < str.Length; i += maxChunkSize)
-                {
-                    yield return str.Substring(i, Math.Min(maxChunkSize, str.Length - i));
-                }
-            }
-        }
-
-        private string ToClob(string str)
-        {
-            lock (_padlock)
-            {
-                if (string.IsNullOrEmpty(str))
-                {
-                    return "''";
-                }
-
-                str = str.Replace("'", "''");
-                var builder = new StringBuilder();
-                _ = builder.Append('(');
-                var chunks = ToChuncks(str, CHUNK_SIZE).ToArray();
-
-                for (var i = 0; i < chunks.Length; i++)
-                {
-                    var chunk = chunks[i];
-                    _ = builder.Append("TO_CLOB(").Append('\'').Append(chunk).Append("')");
-                    if (i < chunks.Length - 1)
-                    {
-                        _ = builder.Append(" || ");
-                    }
-                }
-
-                _ = builder.Append(')');
-                var val = builder.ToString();
-
-                return val;
-            }
-        }
-
-        private string ToClob(Core.Db.Workflow workflow)
-        {
-            return ToClob(workflow.Xml);
         }
 
         public override string InsertWorkflow(Core.Db.Workflow workflow)
@@ -1577,13 +1662,13 @@ namespace Wexflow.Core.Db.Oracle
                 using (var conn = new OracleConnection(_connectionString))
                 {
                     conn.Open();
-                    var xml = ToClob(workflow);
 
                     using (var command = new OracleCommand("INSERT INTO " + Core.Db.Workflow.DOCUMENT_NAME + "("
-                        + Workflow.COLUMN_NAME_XML + ") VALUES("
-                        + xml + ") RETURNING " + Workflow.COLUMN_NAME_ID + " INTO :id"
+                        + Workflow.COLUMN_NAME_XML + ") VALUES(:xml) RETURNING " + Workflow.COLUMN_NAME_ID + " INTO :id"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":xml", OracleDbType.Clob) { Value = workflow.Xml ?? string.Empty });
                         _ = command.Parameters.Add(new OracleParameter
                         {
                             ParameterName = ":id",
@@ -1610,18 +1695,28 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("UPDATE " + Core.Db.Entry.DOCUMENT_NAME + " SET "
-                        + Entry.COLUMN_NAME_NAME + " = '" + (entry.Name ?? "").Replace("'", "''") + "', "
-                        + Entry.COLUMN_NAME_DESCRIPTION + " = '" + (entry.Description ?? "").Replace("'", "''") + "', "
-                        + Entry.COLUMN_NAME_LAUNCH_TYPE + " = " + (int)entry.LaunchType + ", "
-                        + Entry.COLUMN_NAME_STATUS_DATE + " = TO_TIMESTAMP('" + entry.StatusDate.ToString(DATE_TIME_FORMAT) + "', 'YYYY-MM-DD HH24:MI:SS.FF'), "
-                        + Entry.COLUMN_NAME_STATUS + " = " + (int)entry.Status + ", "
-                        + Entry.COLUMN_NAME_WORKFLOW_ID + " = " + entry.WorkflowId + ", "
-                        + Entry.COLUMN_NAME_JOB_ID + " = '" + (entry.JobId ?? "") + "', "
-                        + Entry.COLUMN_NAME_LOGS + " = " + ToClob(entry.Logs)
+                        + Entry.COLUMN_NAME_NAME + " = :name, "
+                        + Entry.COLUMN_NAME_DESCRIPTION + " = :description, "
+                        + Entry.COLUMN_NAME_LAUNCH_TYPE + " = :launchType, "
+                        + Entry.COLUMN_NAME_STATUS_DATE + " = :statusDate, "
+                        + Entry.COLUMN_NAME_STATUS + " = :status, "
+                        + Entry.COLUMN_NAME_WORKFLOW_ID + " = :workflowId, "
+                        + Entry.COLUMN_NAME_JOB_ID + " = :jobId, "
+                        + Entry.COLUMN_NAME_LOGS + " = :logs"
                         + " WHERE "
-                        + Entry.COLUMN_NAME_ID + " = " + int.Parse(id)
+                        + Entry.COLUMN_NAME_ID + " = :id"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":name", entry.Name ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":description", entry.Description ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":launchType", (int)entry.LaunchType));
+                        _ = command.Parameters.Add(new OracleParameter(":statusDate", OracleDbType.TimeStamp) { Value = entry.StatusDate });
+                        _ = command.Parameters.Add(new OracleParameter(":status", (int)entry.Status));
+                        _ = command.Parameters.Add(new OracleParameter(":workflowId", entry.WorkflowId));
+                        _ = command.Parameters.Add(new OracleParameter(":jobId", entry.JobId ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":logs", OracleDbType.Clob) { Value = entry.Logs ?? string.Empty });
+                        _ = command.Parameters.Add(new OracleParameter(":id", int.Parse(id)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -1637,11 +1732,14 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("UPDATE " + Core.Db.User.DOCUMENT_NAME + " SET "
-                        + User.COLUMN_NAME_PASSWORD + " = '" + (password ?? "").Replace("'", "''") + "'"
+                        + User.COLUMN_NAME_PASSWORD + " = :password"
                         + " WHERE "
-                        + User.COLUMN_NAME_USERNAME + " = '" + (username ?? "").Replace("'", "''") + "'"
+                        + User.COLUMN_NAME_USERNAME + " = :username"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":password", password ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":username", username ?? string.Empty));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -1657,16 +1755,24 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("UPDATE " + Core.Db.User.DOCUMENT_NAME + " SET "
-                        + User.COLUMN_NAME_USERNAME + " = '" + (user.Username ?? "").Replace("'", "''") + "', "
-                        + User.COLUMN_NAME_PASSWORD + " = '" + (user.Password ?? "").Replace("'", "''") + "', "
-                        + User.COLUMN_NAME_USER_PROFILE + " = " + (int)user.UserProfile + ", "
-                        + User.COLUMN_NAME_EMAIL + " = '" + (user.Email ?? "").Replace("'", "''") + "', "
-                        + User.COLUMN_NAME_CREATED_ON + " = TO_TIMESTAMP('" + user.CreatedOn.ToString(DATE_TIME_FORMAT) + "', 'YYYY-MM-DD HH24:MI:SS.FF')" + ", "
-                        + User.COLUMN_NAME_MODIFIED_ON + " = TO_TIMESTAMP('" + DateTime.Now.ToString(DATE_TIME_FORMAT) + "', 'YYYY-MM-DD HH24:MI:SS.FF')"
+                        + User.COLUMN_NAME_USERNAME + " = :username, "
+                        + User.COLUMN_NAME_PASSWORD + " = :password, "
+                        + User.COLUMN_NAME_USER_PROFILE + " = :userProfile, "
+                        + User.COLUMN_NAME_EMAIL + " = :email, "
+                        + User.COLUMN_NAME_CREATED_ON + " = :createdOn, "
+                        + User.COLUMN_NAME_MODIFIED_ON + " = :modifiedOn"
                         + " WHERE "
-                        + User.COLUMN_NAME_ID + " = " + int.Parse(id)
+                        + User.COLUMN_NAME_ID + " = :id"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":username", user.Username ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":password", user.Password ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":userProfile", (int)user.UserProfile));
+                        _ = command.Parameters.Add(new OracleParameter(":email", user.Email ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":createdOn", OracleDbType.TimeStamp) { Value = user.CreatedOn });
+                        _ = command.Parameters.Add(new OracleParameter(":modifiedOn", OracleDbType.TimeStamp) { Value = DateTime.Now });
+                        _ = command.Parameters.Add(new OracleParameter(":id", int.Parse(id)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -1682,14 +1788,20 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("UPDATE " + Core.Db.User.DOCUMENT_NAME + " SET "
-                        + User.COLUMN_NAME_USERNAME + " = '" + (username ?? "").Replace("'", "''") + "', "
-                        + User.COLUMN_NAME_USER_PROFILE + " = " + (int)up + ", "
-                        + User.COLUMN_NAME_EMAIL + " = '" + (email ?? "").Replace("'", "''") + "', "
-                        + User.COLUMN_NAME_MODIFIED_ON + " = TO_TIMESTAMP('" + DateTime.Now.ToString(DATE_TIME_FORMAT) + "', 'YYYY-MM-DD HH24:MI:SS.FF')"
+                        + User.COLUMN_NAME_USERNAME + " = :username, "
+                        + User.COLUMN_NAME_USER_PROFILE + " = :userProfile, "
+                        + User.COLUMN_NAME_EMAIL + " = :email, "
+                        + User.COLUMN_NAME_MODIFIED_ON + " = :modifiedOn"
                         + " WHERE "
-                        + User.COLUMN_NAME_ID + " = " + int.Parse(userId)
+                        + User.COLUMN_NAME_ID + " = :userId"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":username", username ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":userProfile", (int)up));
+                        _ = command.Parameters.Add(new OracleParameter(":email", email ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":modifiedOn", OracleDbType.TimeStamp) { Value = DateTime.Now });
+                        _ = command.Parameters.Add(new OracleParameter(":userId", int.Parse(userId)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -1704,14 +1816,15 @@ namespace Wexflow.Core.Db.Oracle
                 {
                     conn.Open();
 
-                    var xml = ToClob(workflow);
-
                     using (var command = new OracleCommand("UPDATE " + Core.Db.Workflow.DOCUMENT_NAME + " SET "
-                        + Workflow.COLUMN_NAME_XML + " = " + xml
+                        + Workflow.COLUMN_NAME_XML + " = :xml"
                         + " WHERE "
-                        + User.COLUMN_NAME_ID + " = " + int.Parse(dbId)
+                        + User.COLUMN_NAME_ID + " = :id"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":xml", OracleDbType.Clob) { Value = workflow.Xml ?? string.Empty });
+                        _ = command.Parameters.Add(new OracleParameter(":id", int.Parse(dbId)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -1729,9 +1842,12 @@ namespace Wexflow.Core.Db.Oracle
                     using (var command = new OracleCommand("SELECT " + Entry.COLUMN_NAME_LOGS
                         + " FROM " + Core.Db.Entry.DOCUMENT_NAME
                         + " WHERE "
-                        + Entry.COLUMN_NAME_ID + " = " + int.Parse(entryId)
+                        + Entry.COLUMN_NAME_ID + " = :entryId"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":entryId", int.Parse(entryId)));
+
                         using (var reader = command.ExecuteReader())
                         {
                             if (reader.Read())
@@ -1758,9 +1874,12 @@ namespace Wexflow.Core.Db.Oracle
                     using (var command = new OracleCommand("SELECT " + HistoryEntry.COLUMN_NAME_LOGS
                         + " FROM " + Core.Db.HistoryEntry.DOCUMENT_NAME
                         + " WHERE "
-                        + HistoryEntry.COLUMN_NAME_ID + " = " + int.Parse(entryId)
+                        + HistoryEntry.COLUMN_NAME_ID + " = :entryId"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":entryId", int.Parse(entryId)));
+
                         using (var reader = command.ExecuteReader())
                         {
                             if (reader.Read())
@@ -1795,11 +1914,15 @@ namespace Wexflow.Core.Db.Oracle
                         + User.COLUMN_NAME_CREATED_ON + ", "
                         + User.COLUMN_NAME_MODIFIED_ON
                         + " FROM " + Core.Db.User.DOCUMENT_NAME
-                        + " WHERE (" + User.COLUMN_NAME_USER_PROFILE + " = " + (int)UserProfile.SuperAdministrator
-                        + " OR " + User.COLUMN_NAME_USER_PROFILE + " = " + (int)UserProfile.Administrator + ")"
+                        + " WHERE (" + User.COLUMN_NAME_USER_PROFILE + " = :superAdmin"
+                        + " OR " + User.COLUMN_NAME_USER_PROFILE + " = :admin)"
                         + " ORDER BY " + User.COLUMN_NAME_USERNAME
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":superAdmin", (int)UserProfile.SuperAdministrator));
+                        _ = command.Parameters.Add(new OracleParameter(":admin", (int)UserProfile.Administrator));
+
                         using (var reader = command.ExecuteReader())
                         {
                             while (reader.Read())
@@ -1848,22 +1971,26 @@ namespace Wexflow.Core.Db.Oracle
                         + Record.COLUMN_NAME_ASSIGNED_TO + ", "
                         + Record.COLUMN_NAME_ASSIGNED_ON + ")"
                         + " VALUES("
-                        + "'" + (record.Name ?? "").Replace("'", "''") + "'" + ", "
-                        + "'" + (record.Description ?? "").Replace("'", "''") + "'" + ", "
-                        + (record.Approved ? "1" : "0") + ", "
-                        + (record.StartDate == null ? "NULL" : "TO_TIMESTAMP(" + "'" + record.StartDate.Value.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')") + ", "
-                        + (record.EndDate == null ? "NULL" : "TO_TIMESTAMP(" + "'" + record.EndDate.Value.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')") + ", "
-                        + "'" + (record.Comments ?? "").Replace("'", "''") + "'" + ", "
-                        + "'" + (record.ManagerComments ?? "").Replace("'", "''") + "'" + ", "
-                        + int.Parse(record.CreatedBy) + ", "
-                        + "TO_TIMESTAMP(" + "'" + DateTime.Now.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')" + ", "
-                        + (string.IsNullOrEmpty(record.ModifiedBy) ? "NULL" : int.Parse(record.ModifiedBy).ToString()) + ", "
-                        + (record.ModifiedOn == null ? "NULL" : "TO_TIMESTAMP(" + "'" + record.ModifiedOn.Value.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')") + ", "
-                         + (string.IsNullOrEmpty(record.AssignedTo) ? "NULL" : int.Parse(record.AssignedTo).ToString()) + ", "
-                        + (record.AssignedOn == null ? "NULL" : "TO_TIMESTAMP(" + "'" + record.AssignedOn.Value.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')") + ")"
+                        + ":name, :description, :approved, :startDate, :endDate, "
+                        + ":comments, :managerComments, :createdBy, :createdOn, "
+                        + ":modifiedBy, :modifiedOn, :assignedTo, :assignedOn)"
                         + " RETURNING " + Record.COLUMN_NAME_ID + " INTO :id"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":name", record.Name ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":description", record.Description ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":approved", record.Approved ? 1 : 0));
+                        _ = command.Parameters.Add(new OracleParameter(":startDate", OracleDbType.TimeStamp) { Value = record.StartDate == null ? (object)DBNull.Value : record.StartDate.Value });
+                        _ = command.Parameters.Add(new OracleParameter(":endDate", OracleDbType.TimeStamp) { Value = record.EndDate == null ? (object)DBNull.Value : record.EndDate.Value });
+                        _ = command.Parameters.Add(new OracleParameter(":comments", record.Comments ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":managerComments", record.ManagerComments ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":createdBy", int.Parse(record.CreatedBy)));
+                        _ = command.Parameters.Add(new OracleParameter(":createdOn", OracleDbType.TimeStamp) { Value = DateTime.Now });
+                        _ = command.Parameters.Add(new OracleParameter(":modifiedBy", string.IsNullOrEmpty(record.ModifiedBy) ? (object)DBNull.Value : int.Parse(record.ModifiedBy)));
+                        _ = command.Parameters.Add(new OracleParameter(":modifiedOn", OracleDbType.TimeStamp) { Value = record.ModifiedOn == null ? (object)DBNull.Value : record.ModifiedOn.Value });
+                        _ = command.Parameters.Add(new OracleParameter(":assignedTo", string.IsNullOrEmpty(record.AssignedTo) ? (object)DBNull.Value : int.Parse(record.AssignedTo)));
+                        _ = command.Parameters.Add(new OracleParameter(":assignedOn", OracleDbType.TimeStamp) { Value = record.AssignedOn == null ? (object)DBNull.Value : record.AssignedOn.Value });
                         _ = command.Parameters.Add(new OracleParameter
                         {
                             ParameterName = ":id",
@@ -1890,22 +2017,36 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("UPDATE " + Core.Db.Record.DOCUMENT_NAME + " SET "
-                        + Record.COLUMN_NAME_NAME + " = '" + (record.Name ?? "").Replace("'", "''") + "', "
-                        + Record.COLUMN_NAME_DESCRIPTION + " = '" + (record.Description ?? "").Replace("'", "''") + "', "
-                        + Record.COLUMN_NAME_APPROVED + " = " + (record.Approved ? "1" : "0") + ", "
-                        + Record.COLUMN_NAME_START_DATE + " = " + (record.StartDate == null ? "NULL" : "TO_TIMESTAMP(" + "'" + record.StartDate.Value.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')") + ", "
-                        + Record.COLUMN_NAME_END_DATE + " = " + (record.EndDate == null ? "NULL" : "TO_TIMESTAMP(" + "'" + record.EndDate.Value.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')") + ", "
-                        + Record.COLUMN_NAME_COMMENTS + " = '" + (record.Comments ?? "").Replace("'", "''") + "', "
-                        + Record.COLUMN_NAME_MANAGER_COMMENTS + " = '" + (record.ManagerComments ?? "").Replace("'", "''") + "', "
-                        + Record.COLUMN_NAME_CREATED_BY + " = " + int.Parse(record.CreatedBy) + ", "
-                        + Record.COLUMN_NAME_MODIFIED_BY + " = " + (string.IsNullOrEmpty(record.ModifiedBy) ? "NULL" : int.Parse(record.ModifiedBy).ToString()) + ", "
-                        + Record.COLUMN_NAME_MODIFIED_ON + " = " + "TO_TIMESTAMP(" + "'" + DateTime.Now.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')" + ", "
-                        + Record.COLUMN_NAME_ASSIGNED_TO + " = " + (string.IsNullOrEmpty(record.AssignedTo) ? "NULL" : int.Parse(record.AssignedTo).ToString()) + ", "
-                        + Record.COLUMN_NAME_ASSIGNED_ON + " = " + (record.AssignedOn == null ? "NULL" : "TO_TIMESTAMP(" + "'" + record.AssignedOn.Value.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')")
+                        + Record.COLUMN_NAME_NAME + " = :name, "
+                        + Record.COLUMN_NAME_DESCRIPTION + " = :description, "
+                        + Record.COLUMN_NAME_APPROVED + " = :approved, "
+                        + Record.COLUMN_NAME_START_DATE + " = :startDate, "
+                        + Record.COLUMN_NAME_END_DATE + " = :endDate, "
+                        + Record.COLUMN_NAME_COMMENTS + " = :comments, "
+                        + Record.COLUMN_NAME_MANAGER_COMMENTS + " = :managerComments, "
+                        + Record.COLUMN_NAME_CREATED_BY + " = :createdBy, "
+                        + Record.COLUMN_NAME_MODIFIED_BY + " = :modifiedBy, "
+                        + Record.COLUMN_NAME_MODIFIED_ON + " = :modifiedOn, "
+                        + Record.COLUMN_NAME_ASSIGNED_TO + " = :assignedTo, "
+                        + Record.COLUMN_NAME_ASSIGNED_ON + " = :assignedOn"
                         + " WHERE "
-                        + Record.COLUMN_NAME_ID + " = " + int.Parse(recordId)
+                        + Record.COLUMN_NAME_ID + " = :recordId"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":name", record.Name ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":description", record.Description ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":approved", record.Approved ? 1 : 0));
+                        _ = command.Parameters.Add(new OracleParameter(":startDate", OracleDbType.TimeStamp) { Value = record.StartDate == null ? (object)DBNull.Value : record.StartDate.Value });
+                        _ = command.Parameters.Add(new OracleParameter(":endDate", OracleDbType.TimeStamp) { Value = record.EndDate == null ? (object)DBNull.Value : record.EndDate.Value });
+                        _ = command.Parameters.Add(new OracleParameter(":comments", record.Comments ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":managerComments", record.ManagerComments ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":createdBy", int.Parse(record.CreatedBy)));
+                        _ = command.Parameters.Add(new OracleParameter(":modifiedBy", string.IsNullOrEmpty(record.ModifiedBy) ? (object)DBNull.Value : int.Parse(record.ModifiedBy)));
+                        _ = command.Parameters.Add(new OracleParameter(":modifiedOn", OracleDbType.TimeStamp) { Value = DateTime.Now });
+                        _ = command.Parameters.Add(new OracleParameter(":assignedTo", string.IsNullOrEmpty(record.AssignedTo) ? (object)DBNull.Value : int.Parse(record.AssignedTo)));
+                        _ = command.Parameters.Add(new OracleParameter(":assignedOn", OracleDbType.TimeStamp) { Value = record.AssignedOn == null ? (object)DBNull.Value : record.AssignedOn.Value });
+                        _ = command.Parameters.Add(new OracleParameter(":recordId", int.Parse(recordId)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -1916,24 +2057,21 @@ namespace Wexflow.Core.Db.Oracle
         {
             lock (_padlock)
             {
-                if (recordIds.Length > 0)
+                if (recordIds != null && recordIds.Length > 0)
                 {
+                    var parsedIds = ParseIds(recordIds, nameof(recordIds));
+
                     using (var conn = new OracleConnection(_connectionString))
                     {
                         conn.Open();
 
-                        var builder = new StringBuilder("(");
-
-                        for (var i = 0; i < recordIds.Length; i++)
+                        using (var command = new OracleCommand())
                         {
-                            var id = recordIds[i];
-                            _ = builder.Append(id);
-                            _ = i < recordIds.Length - 1 ? builder.Append(", ") : builder.Append(')');
-                        }
-
-                        using (var command = new OracleCommand("DELETE FROM " + Core.Db.Record.DOCUMENT_NAME
-                            + " WHERE " + Record.COLUMN_NAME_ID + " IN " + builder, conn))
-                        {
+                            command.Connection = conn;
+                            command.BindByName = true;
+                            var inClause = AddIdParameters(command, parsedIds);
+                            command.CommandText = "DELETE FROM " + Core.Db.Record.DOCUMENT_NAME
+                                + " WHERE " + Record.COLUMN_NAME_ID + " IN " + inClause;
                             _ = command.ExecuteNonQuery();
                         }
                     }
@@ -1965,9 +2103,12 @@ namespace Wexflow.Core.Db.Oracle
                         + Record.COLUMN_NAME_ASSIGNED_TO + ", "
                         + Record.COLUMN_NAME_ASSIGNED_ON
                         + " FROM " + Core.Db.Record.DOCUMENT_NAME
-                        + " WHERE " + Record.COLUMN_NAME_ID + " = " + int.Parse(id)
+                        + " WHERE " + Record.COLUMN_NAME_ID + " = :id"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":id", int.Parse(id)));
+
                         using (var reader = command.ExecuteReader())
                         {
                             if (reader.Read())
@@ -2026,11 +2167,14 @@ namespace Wexflow.Core.Db.Oracle
                         + Record.COLUMN_NAME_ASSIGNED_TO + ", "
                         + Record.COLUMN_NAME_ASSIGNED_ON
                         + " FROM " + Core.Db.Record.DOCUMENT_NAME
-                        + " WHERE " + "LOWER(" + Record.COLUMN_NAME_NAME + ")" + " LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
-                        + " OR " + "LOWER(" + Record.COLUMN_NAME_DESCRIPTION + ")" + " LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
+                        + " WHERE " + "LOWER(" + Record.COLUMN_NAME_NAME + ")" + " LIKE :keyword"
+                        + " OR " + "LOWER(" + Record.COLUMN_NAME_DESCRIPTION + ")" + " LIKE :keyword"
                         + " ORDER BY " + Record.COLUMN_NAME_CREATED_ON + " DESC"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":keyword", "%" + (keyword ?? string.Empty).ToLower() + "%"));
+
                         using (var reader = command.ExecuteReader())
                         {
                             while (reader.Read())
@@ -2089,10 +2233,13 @@ namespace Wexflow.Core.Db.Oracle
                         + Record.COLUMN_NAME_ASSIGNED_TO + ", "
                         + Record.COLUMN_NAME_ASSIGNED_ON
                         + " FROM " + Core.Db.Record.DOCUMENT_NAME
-                        + " WHERE " + Record.COLUMN_NAME_CREATED_BY + " = " + int.Parse(createdBy)
+                        + " WHERE " + Record.COLUMN_NAME_CREATED_BY + " = :createdBy"
                         + " ORDER BY " + Record.COLUMN_NAME_NAME + " ASC"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":createdBy", int.Parse(createdBy)));
+
                         using (var reader = command.ExecuteReader())
                         {
                             while (reader.Read())
@@ -2151,12 +2298,17 @@ namespace Wexflow.Core.Db.Oracle
                         + Record.COLUMN_NAME_ASSIGNED_TO + ", "
                         + Record.COLUMN_NAME_ASSIGNED_ON
                         + " FROM " + Core.Db.Record.DOCUMENT_NAME
-                        + " WHERE " + "(LOWER(" + Record.COLUMN_NAME_NAME + ")" + " LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
-                        + " OR " + "LOWER(" + Record.COLUMN_NAME_DESCRIPTION + ")" + " LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%')"
-                        + " AND (" + Record.COLUMN_NAME_CREATED_BY + " = " + int.Parse(createdBy) + " OR " + Record.COLUMN_NAME_ASSIGNED_TO + " = " + int.Parse(assingedTo) + ")"
+                        + " WHERE " + "(LOWER(" + Record.COLUMN_NAME_NAME + ")" + " LIKE :keyword"
+                        + " OR " + "LOWER(" + Record.COLUMN_NAME_DESCRIPTION + ")" + " LIKE :keyword)"
+                        + " AND (" + Record.COLUMN_NAME_CREATED_BY + " = :createdBy OR " + Record.COLUMN_NAME_ASSIGNED_TO + " = :assignedTo)"
                         + " ORDER BY " + Record.COLUMN_NAME_CREATED_ON + " DESC"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":keyword", "%" + (keyword ?? string.Empty).ToLower() + "%"));
+                        _ = command.Parameters.Add(new OracleParameter(":createdBy", int.Parse(createdBy)));
+                        _ = command.Parameters.Add(new OracleParameter(":assignedTo", int.Parse(assingedTo)));
+
                         using (var reader = command.ExecuteReader())
                         {
                             while (reader.Read())
@@ -2201,13 +2353,14 @@ namespace Wexflow.Core.Db.Oracle
                         + Version.COLUMN_NAME_RECORD_ID + ", "
                         + Version.COLUMN_NAME_FILE_PATH + ", "
                         + Version.COLUMN_NAME_CREATED_ON + ")"
-                        + " VALUES("
-                        + int.Parse(version.RecordId) + ", "
-                        + "'" + (version.FilePath ?? "").Replace("'", "''") + "'" + ", "
-                        + "TO_TIMESTAMP(" + "'" + DateTime.Now.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')" + ")"
+                        + " VALUES(:recordId, :filePath, :createdOn)"
                         + " RETURNING " + Version.COLUMN_NAME_ID + " INTO :id"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":recordId", int.Parse(version.RecordId)));
+                        _ = command.Parameters.Add(new OracleParameter(":filePath", version.FilePath ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":createdOn", OracleDbType.TimeStamp) { Value = DateTime.Now });
                         _ = command.Parameters.Add(new OracleParameter
                         {
                             ParameterName = ":id",
@@ -2234,12 +2387,16 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("UPDATE " + Core.Db.Version.DOCUMENT_NAME + " SET "
-                        + Version.COLUMN_NAME_RECORD_ID + " = " + int.Parse(version.RecordId) + ", "
-                        + Version.COLUMN_NAME_FILE_PATH + " = '" + (version.FilePath ?? "").Replace("'", "''") + "'"
+                        + Version.COLUMN_NAME_RECORD_ID + " = :recordId, "
+                        + Version.COLUMN_NAME_FILE_PATH + " = :filePath"
                         + " WHERE "
-                        + Version.COLUMN_NAME_ID + " = " + int.Parse(versionId)
+                        + Version.COLUMN_NAME_ID + " = :versionId"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":recordId", int.Parse(version.RecordId)));
+                        _ = command.Parameters.Add(new OracleParameter(":filePath", version.FilePath ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":versionId", int.Parse(versionId)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -2250,24 +2407,21 @@ namespace Wexflow.Core.Db.Oracle
         {
             lock (_padlock)
             {
-                if (versionIds.Length > 0)
+                if (versionIds != null && versionIds.Length > 0)
                 {
+                    var parsedIds = ParseIds(versionIds, nameof(versionIds));
+
                     using (var conn = new OracleConnection(_connectionString))
                     {
                         conn.Open();
 
-                        var builder = new StringBuilder("(");
-
-                        for (var i = 0; i < versionIds.Length; i++)
+                        using (var command = new OracleCommand())
                         {
-                            var id = versionIds[i];
-                            _ = builder.Append(id);
-                            _ = i < versionIds.Length - 1 ? builder.Append(", ") : builder.Append(')');
-                        }
-
-                        using (var command = new OracleCommand("DELETE FROM " + Core.Db.Version.DOCUMENT_NAME
-                            + " WHERE " + Version.COLUMN_NAME_ID + " IN " + builder, conn))
-                        {
+                            command.Connection = conn;
+                            command.BindByName = true;
+                            var inClause = AddIdParameters(command, parsedIds);
+                            command.CommandText = "DELETE FROM " + Core.Db.Version.DOCUMENT_NAME
+                                + " WHERE " + Version.COLUMN_NAME_ID + " IN " + inClause;
                             _ = command.ExecuteNonQuery();
                         }
                     }
@@ -2291,9 +2445,12 @@ namespace Wexflow.Core.Db.Oracle
                         + Version.COLUMN_NAME_FILE_PATH + ", "
                         + Version.COLUMN_NAME_CREATED_ON
                         + " FROM " + Core.Db.Version.DOCUMENT_NAME
-                        + " WHERE " + Version.COLUMN_NAME_RECORD_ID + " = " + int.Parse(recordId)
+                        + " WHERE " + Version.COLUMN_NAME_RECORD_ID + " = :recordId"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":recordId", int.Parse(recordId)));
+
                         using (var reader = command.ExecuteReader())
                         {
                             while (reader.Read())
@@ -2330,10 +2487,13 @@ namespace Wexflow.Core.Db.Oracle
                         + Version.COLUMN_NAME_FILE_PATH + ", "
                         + Version.COLUMN_NAME_CREATED_ON
                         + " FROM " + Core.Db.Version.DOCUMENT_NAME
-                        + " WHERE " + Version.COLUMN_NAME_RECORD_ID + " = " + int.Parse(recordId)
+                        + " WHERE " + Version.COLUMN_NAME_RECORD_ID + " = :recordId"
                         + " ORDER BY " + Version.COLUMN_NAME_CREATED_ON + " DESC"
                         + " FETCH NEXT 1 ROWS ONLY", conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":recordId", int.Parse(recordId)));
+
                         using (var reader = command.ExecuteReader())
                         {
                             if (reader.Read())
@@ -2370,15 +2530,16 @@ namespace Wexflow.Core.Db.Oracle
                         + Notification.COLUMN_NAME_ASSIGNED_TO + ", "
                         + Notification.COLUMN_NAME_MESSAGE + ", "
                         + Notification.COLUMN_NAME_IS_READ + ")"
-                        + " VALUES("
-                        + (!string.IsNullOrEmpty(notification.AssignedBy) ? int.Parse(notification.AssignedBy).ToString() : "NULL") + ", "
-                        + "TO_TIMESTAMP(" + "'" + notification.AssignedOn.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')" + ", "
-                        + (!string.IsNullOrEmpty(notification.AssignedTo) ? int.Parse(notification.AssignedTo).ToString() : "NULL") + ", "
-                        + "'" + (notification.Message ?? "").Replace("'", "''") + "'" + ", "
-                        + (notification.IsRead ? "1" : "0") + ")"
+                        + " VALUES(:assignedBy, :assignedOn, :assignedTo, :message, :isRead)"
                         + " RETURNING " + Notification.COLUMN_NAME_ID + " INTO :id"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":assignedBy", !string.IsNullOrEmpty(notification.AssignedBy) ? (object)int.Parse(notification.AssignedBy) : DBNull.Value));
+                        _ = command.Parameters.Add(new OracleParameter(":assignedOn", OracleDbType.TimeStamp) { Value = notification.AssignedOn });
+                        _ = command.Parameters.Add(new OracleParameter(":assignedTo", !string.IsNullOrEmpty(notification.AssignedTo) ? (object)int.Parse(notification.AssignedTo) : DBNull.Value));
+                        _ = command.Parameters.Add(new OracleParameter(":message", notification.Message ?? string.Empty));
+                        _ = command.Parameters.Add(new OracleParameter(":isRead", notification.IsRead ? 1 : 0));
                         _ = command.Parameters.Add(new OracleParameter
                         {
                             ParameterName = ":id",
@@ -2400,23 +2561,25 @@ namespace Wexflow.Core.Db.Oracle
         {
             lock (_padlock)
             {
+                if (notificationIds == null || notificationIds.Length == 0)
+                {
+                    return;
+                }
+
+                var parsedIds = ParseIds(notificationIds, nameof(notificationIds));
+
                 using (var conn = new OracleConnection(_connectionString))
                 {
                     conn.Open();
 
-                    var builder = new StringBuilder("(");
-
-                    for (var i = 0; i < notificationIds.Length; i++)
+                    using (var command = new OracleCommand())
                     {
-                        var id = notificationIds[i];
-                        _ = builder.Append(id);
-                        _ = i < notificationIds.Length - 1 ? builder.Append(", ") : builder.Append(')');
-                    }
-
-                    using (var command = new OracleCommand("UPDATE " + Core.Db.Notification.DOCUMENT_NAME
-                        + " SET " + Notification.COLUMN_NAME_IS_READ + " = " + "1"
-                        + " WHERE " + Notification.COLUMN_NAME_ID + " IN " + builder, conn))
-                    {
+                        command.Connection = conn;
+                        command.BindByName = true;
+                        var inClause = AddIdParameters(command, parsedIds);
+                        command.CommandText = "UPDATE " + Core.Db.Notification.DOCUMENT_NAME
+                            + " SET " + Notification.COLUMN_NAME_IS_READ + " = 1"
+                            + " WHERE " + Notification.COLUMN_NAME_ID + " IN " + inClause;
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -2427,23 +2590,25 @@ namespace Wexflow.Core.Db.Oracle
         {
             lock (_padlock)
             {
+                if (notificationIds == null || notificationIds.Length == 0)
+                {
+                    return;
+                }
+
+                var parsedIds = ParseIds(notificationIds, nameof(notificationIds));
+
                 using (var conn = new OracleConnection(_connectionString))
                 {
                     conn.Open();
 
-                    var builder = new StringBuilder("(");
-
-                    for (var i = 0; i < notificationIds.Length; i++)
+                    using (var command = new OracleCommand())
                     {
-                        var id = notificationIds[i];
-                        _ = builder.Append(id);
-                        _ = i < notificationIds.Length - 1 ? builder.Append(", ") : builder.Append(')');
-                    }
-
-                    using (var command = new OracleCommand("UPDATE " + Core.Db.Notification.DOCUMENT_NAME
-                        + " SET " + Notification.COLUMN_NAME_IS_READ + " = " + "0"
-                        + " WHERE " + Notification.COLUMN_NAME_ID + " IN " + builder, conn))
-                    {
+                        command.Connection = conn;
+                        command.BindByName = true;
+                        var inClause = AddIdParameters(command, parsedIds);
+                        command.CommandText = "UPDATE " + Core.Db.Notification.DOCUMENT_NAME
+                            + " SET " + Notification.COLUMN_NAME_IS_READ + " = 0"
+                            + " WHERE " + Notification.COLUMN_NAME_ID + " IN " + inClause;
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -2454,24 +2619,21 @@ namespace Wexflow.Core.Db.Oracle
         {
             lock (_padlock)
             {
-                if (notificationIds.Length > 0)
+                if (notificationIds != null && notificationIds.Length > 0)
                 {
+                    var parsedIds = ParseIds(notificationIds, nameof(notificationIds));
+
                     using (var conn = new OracleConnection(_connectionString))
                     {
                         conn.Open();
 
-                        var builder = new StringBuilder("(");
-
-                        for (var i = 0; i < notificationIds.Length; i++)
+                        using (var command = new OracleCommand())
                         {
-                            var id = notificationIds[i];
-                            _ = builder.Append(id);
-                            _ = i < notificationIds.Length - 1 ? builder.Append(", ") : builder.Append(')');
-                        }
-
-                        using (var command = new OracleCommand("DELETE FROM " + Core.Db.Notification.DOCUMENT_NAME
-                            + " WHERE " + Notification.COLUMN_NAME_ID + " IN " + builder, conn))
-                        {
+                            command.Connection = conn;
+                            command.BindByName = true;
+                            var inClause = AddIdParameters(command, parsedIds);
+                            command.CommandText = "DELETE FROM " + Core.Db.Notification.DOCUMENT_NAME
+                                + " WHERE " + Notification.COLUMN_NAME_ID + " IN " + inClause;
                             _ = command.ExecuteNonQuery();
                         }
                     }
@@ -2497,11 +2659,15 @@ namespace Wexflow.Core.Db.Oracle
                         + Notification.COLUMN_NAME_MESSAGE + ", "
                         + Notification.COLUMN_NAME_IS_READ
                         + " FROM " + Core.Db.Notification.DOCUMENT_NAME
-                        + " WHERE " + "(LOWER(" + Notification.COLUMN_NAME_MESSAGE + ")" + " LIKE '%" + (keyword ?? "").Replace("'", "''").ToLower() + "%'"
-                        + " AND " + Notification.COLUMN_NAME_ASSIGNED_TO + " = " + int.Parse(assignedTo) + ")"
+                        + " WHERE " + "(LOWER(" + Notification.COLUMN_NAME_MESSAGE + ")" + " LIKE :keyword"
+                        + " AND " + Notification.COLUMN_NAME_ASSIGNED_TO + " = :assignedTo)"
                         + " ORDER BY " + Notification.COLUMN_NAME_ASSIGNED_ON + " DESC"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":keyword", "%" + (keyword ?? string.Empty).ToLower() + "%"));
+                        _ = command.Parameters.Add(new OracleParameter(":assignedTo", int.Parse(assignedTo)));
+
                         using (var reader = command.ExecuteReader())
                         {
                             while (reader.Read())
@@ -2536,10 +2702,12 @@ namespace Wexflow.Core.Db.Oracle
 
                     using (var command = new OracleCommand("SELECT COUNT(*)"
                         + " FROM " + Core.Db.Notification.DOCUMENT_NAME
-                        + " WHERE (" + Notification.COLUMN_NAME_ASSIGNED_TO + " = " + int.Parse(assignedTo)
-                        + " AND " + Notification.COLUMN_NAME_IS_READ + " = " + "0" + ")"
+                        + " WHERE (" + Notification.COLUMN_NAME_ASSIGNED_TO + " = :assignedTo"
+                        + " AND " + Notification.COLUMN_NAME_IS_READ + " = 0)"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":assignedTo", int.Parse(assignedTo)));
                         var count = Convert.ToInt64((decimal)command.ExecuteScalar());
                         var hasNotifications = count > 0;
                         return hasNotifications;
@@ -2560,14 +2728,15 @@ namespace Wexflow.Core.Db.Oracle
                         + Approver.COLUMN_NAME_USER_ID + ", "
                         + Approver.COLUMN_NAME_RECORD_ID + ", "
                         + Approver.COLUMN_NAME_APPROVED + ", "
-                        + Approver.COLUMN_NAME_APPROVED_ON + ") VALUES("
-                        + int.Parse(approver.UserId) + ", "
-                        + int.Parse(approver.RecordId) + ", "
-                        + (approver.Approved ? "1" : "0") + ", "
-                        + (approver.ApprovedOn == null ? "NULL" : "TO_TIMESTAMP(" + "'" + approver.ApprovedOn.Value.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')") + ") "
+                        + Approver.COLUMN_NAME_APPROVED_ON + ") VALUES(:userId, :recordId, :approved, :approvedOn) "
                         + "RETURNING " + Approver.COLUMN_NAME_ID + " INTO :id"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":userId", int.Parse(approver.UserId)));
+                        _ = command.Parameters.Add(new OracleParameter(":recordId", int.Parse(approver.RecordId)));
+                        _ = command.Parameters.Add(new OracleParameter(":approved", approver.Approved ? 1 : 0));
+                        _ = command.Parameters.Add(new OracleParameter(":approvedOn", OracleDbType.TimeStamp) { Value = approver.ApprovedOn == null ? (object)DBNull.Value : approver.ApprovedOn.Value });
                         _ = command.Parameters.Add(new OracleParameter
                         {
                             ParameterName = ":id",
@@ -2594,14 +2763,20 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("UPDATE " + Core.Db.Approver.DOCUMENT_NAME + " SET "
-                        + Approver.COLUMN_NAME_USER_ID + " = " + int.Parse(approver.UserId) + ", "
-                        + Approver.COLUMN_NAME_RECORD_ID + " = " + int.Parse(approver.RecordId) + ", "
-                        + Approver.COLUMN_NAME_APPROVED + " = " + (approver.Approved ? "1" : "0") + ", "
-                        + Approver.COLUMN_NAME_APPROVED_ON + " = " + (approver.ApprovedOn == null ? "NULL" : "TO_TIMESTAMP(" + "'" + approver.ApprovedOn.Value.ToString(DATE_TIME_FORMAT) + "'" + ", 'YYYY-MM-DD HH24:MI:SS.FF')")
+                        + Approver.COLUMN_NAME_USER_ID + " = :userId, "
+                        + Approver.COLUMN_NAME_RECORD_ID + " = :recordId, "
+                        + Approver.COLUMN_NAME_APPROVED + " = :approved, "
+                        + Approver.COLUMN_NAME_APPROVED_ON + " = :approvedOn"
                         + " WHERE "
-                        + Approver.COLUMN_NAME_ID + " = " + int.Parse(approverId)
+                        + Approver.COLUMN_NAME_ID + " = :approverId"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":userId", int.Parse(approver.UserId)));
+                        _ = command.Parameters.Add(new OracleParameter(":recordId", int.Parse(approver.RecordId)));
+                        _ = command.Parameters.Add(new OracleParameter(":approved", approver.Approved ? 1 : 0));
+                        _ = command.Parameters.Add(new OracleParameter(":approvedOn", OracleDbType.TimeStamp) { Value = approver.ApprovedOn == null ? (object)DBNull.Value : approver.ApprovedOn.Value });
+                        _ = command.Parameters.Add(new OracleParameter(":approverId", int.Parse(approverId)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -2617,8 +2792,10 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("DELETE FROM " + Core.Db.Approver.DOCUMENT_NAME
-                        + " WHERE " + Approver.COLUMN_NAME_RECORD_ID + " = " + int.Parse(recordId), conn))
+                        + " WHERE " + Approver.COLUMN_NAME_RECORD_ID + " = :recordId", conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":recordId", int.Parse(recordId)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -2634,10 +2811,12 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("DELETE FROM " + Core.Db.Approver.DOCUMENT_NAME
-                        + " WHERE " + Approver.COLUMN_NAME_RECORD_ID + " = " + int.Parse(recordId)
-                        + " AND " + Approver.COLUMN_NAME_APPROVED + " = " + "1"
+                        + " WHERE " + Approver.COLUMN_NAME_RECORD_ID + " = :recordId"
+                        + " AND " + Approver.COLUMN_NAME_APPROVED + " = 1"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":recordId", int.Parse(recordId)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -2653,8 +2832,10 @@ namespace Wexflow.Core.Db.Oracle
                     conn.Open();
 
                     using (var command = new OracleCommand("DELETE FROM " + Core.Db.Approver.DOCUMENT_NAME
-                        + " WHERE " + Approver.COLUMN_NAME_USER_ID + " = " + int.Parse(userId), conn))
+                        + " WHERE " + Approver.COLUMN_NAME_USER_ID + " = :userId", conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":userId", int.Parse(userId)));
                         _ = command.ExecuteNonQuery();
                     }
                 }
@@ -2678,9 +2859,12 @@ namespace Wexflow.Core.Db.Oracle
                         + Approver.COLUMN_NAME_APPROVED + ", "
                         + Approver.COLUMN_NAME_APPROVED_ON
                         + " FROM " + Core.Db.Approver.DOCUMENT_NAME
-                        + " WHERE " + Approver.COLUMN_NAME_RECORD_ID + " = " + int.Parse(recordId)
+                        + " WHERE " + Approver.COLUMN_NAME_RECORD_ID + " = :recordId"
                         , conn))
                     {
+                        command.BindByName = true;
+                        _ = command.Parameters.Add(new OracleParameter(":recordId", int.Parse(recordId)));
+
                         using (var reader = command.ExecuteReader())
                         {
                             while (reader.Read())

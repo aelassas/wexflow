@@ -84,6 +84,7 @@
     <Reference Include="System.Xml.Linq" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="Db\SQLite.cs" />
     <Compile Include="ExecPython.cs" />
     <Compile Include="FilesJoiner.cs" />
     <Compile Include="FilesLoaderEx.cs" />
@@ -191,8 +192,8 @@
     <Compile Include="Wait.cs" />
     <Compile Include="WebToHtml.cs" />
     <Compile Include="WebToScreenshot.cs" />
-    <Compile Include="WexflowServiceRateLimitTests.cs" />
-    <Compile Include="WexflowServiceTests.cs" />
+    <Compile Include="Server\WexflowServiceRateLimitTests.cs" />
+    <Compile Include="Server\WexflowServiceTests.cs" />
     <Compile Include="Wmi.cs" />
     <Compile Include="Workflow.cs" />
     <Compile Include="WorkflowVariableSubstitutionTests.cs" />
@@ -202,6 +203,10 @@
     <Compile Include="Zip.cs" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\..\src\net\Wexflow.Core.Db.SQLite\Wexflow.Core.Db.SQLite.csproj">
+      <Project>{19673281-bd4a-4587-9d7c-3472e605f426}</Project>
+      <Name>Wexflow.Core.Db.SQLite</Name>
+    </ProjectReference>
     <ProjectReference Include="..\..\..\src\net\Wexflow.Core.Db\Wexflow.Core.Db.csproj">
       <Project>{ffe105a5-1c72-4e7d-bc48-5f5902376893}</Project>
       <Name>Wexflow.Core.Db</Name>

@@ -1,12 +1,12 @@
 ﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using Wexflow.Server;
 using Task = System.Threading.Tasks.Task;
 
-namespace Wexflow.Server.Tests;
+namespace Wexflow.NetCore.Tests.Server;
 
 [TestClass]
 [DoNotParallelize]
@@ -45,7 +45,7 @@ public class WexflowServiceRateLimitTests
     [TestMethod]
     public async Task Login_ExceedingFailureLimit_Returns429WithRetryAfter()
     {
-        var username = $"lockout_user_{Guid.NewGuid():N}".Substring(0, 20);
+        var username = $"lockout_user_{System.Guid.NewGuid():N}".Substring(0, 20);
 
         for (var i = 0; i < 3; i++)
         {
@@ -67,7 +67,7 @@ public class WexflowServiceRateLimitTests
     [TestMethod]
     public async Task VerifyPassword_AfterUserLockout_Returns429WithRetryAfter()
     {
-        var username = $"vp_lock_{Guid.NewGuid():N}".Substring(0, 18);
+        var username = $"vp_lock_{System.Guid.NewGuid():N}".Substring(0, 18);
         const string password = "Strong!Password2026";
 
         WexflowServer.WexflowEngine.InsertUser(
@@ -103,7 +103,7 @@ public class WexflowServiceRateLimitTests
     [TestMethod]
     public async Task ResetPassword_ExceedingQuota_Returns429WithRetryAfter()
     {
-        var username = $"reset_quota_{Guid.NewGuid():N}".Substring(0, 18);
+        var username = $"reset_quota_{System.Guid.NewGuid():N}".Substring(0, 18);
 
         for (var i = 0; i < 2; i++)
         {

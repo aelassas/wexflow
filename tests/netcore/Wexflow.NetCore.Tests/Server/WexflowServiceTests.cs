@@ -17,11 +17,11 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Wexflow.Core;
-using Wexflow.Core.Db;
+using Wexflow.Server;
 using Wexflow.Server.Contracts;
 using Task = System.Threading.Tasks.Task;
 
-namespace Wexflow.Server.Tests
+namespace Wexflow.NetCore.Tests.Server
 {
     public sealed class WexflowServiceFixture
     {
@@ -54,7 +54,7 @@ namespace Wexflow.Server.Tests
         public WexflowServiceFixture(IDictionary<string, string> configOverrides = null)
         {
             _configOverrides = configOverrides;
-            TempRoot = Path.Combine(Path.GetTempPath(), "WexflowServiceTests_" + Guid.NewGuid().ToString("N"));
+            TempRoot = Path.Combine(Path.GetTempPath(), "WexflowServiceTests_" + System.Guid.NewGuid().ToString("N"));
             WorkflowsFolder = Path.Combine(TempRoot, "Workflows");
             RecordsFolder = Path.Combine(TempRoot, "Records");
             RecordsHotFolder = Path.Combine(RecordsFolder, "_HotFolder");
@@ -239,7 +239,7 @@ namespace Wexflow.Server.Tests
             {
                 WexflowServer.WexflowEngine.UpdatePassword(
                     SuperAdminUsername,
-                    Db.HashPassword(SuperAdminPassword));
+                    Core.Db.Db.HashPassword(SuperAdminPassword));
             }
         }
 
@@ -489,10 +489,10 @@ namespace Wexflow.Server.Tests
             {
                 Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
 
-                var user = JsonConvert.DeserializeObject<Contracts.User>(await resp.Content.ReadAsStringAsync());
+                var user = JsonConvert.DeserializeObject<User>(await resp.Content.ReadAsStringAsync());
                 Assert.IsNotNull(user);
                 Assert.AreEqual(_fx.SuperAdminUsername, user.Username);
-                Assert.AreEqual(Contracts.UserProfile.SuperAdministrator, user.UserProfile);
+                Assert.AreEqual(UserProfile.SuperAdministrator, user.UserProfile);
             }
 
             using (var badReq = _fx.CreateRequest(HttpMethod.Post, "validate-user?username=otheruser", _fx.AdminToken))
@@ -574,7 +574,7 @@ namespace Wexflow.Server.Tests
         [TestMethod]
         public async Task ConfirmPasswordReset_ValidSingleUseToken_UpdatesPasswordAndRejectsReuse()
         {
-            var username = "reset_user_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            var username = "reset_user_" + System.Guid.NewGuid().ToString("N").Substring(0, 6);
             var oldPassword = "OldStrongPassword!2026";
             var newPassword = "NewStrongPassword!2026";
 
@@ -1112,7 +1112,7 @@ namespace Wexflow.Server.Tests
             using (var resp = await _fx.Client.SendAsync(req))
             {
                 Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
-                var sc = JsonConvert.DeserializeObject<Contracts.StatusCount>(await resp.Content.ReadAsStringAsync());
+                var sc = JsonConvert.DeserializeObject<StatusCount>(await resp.Content.ReadAsStringAsync());
                 Assert.IsNotNull(sc);
             }
 
@@ -1147,7 +1147,7 @@ namespace Wexflow.Server.Tests
         [TestMethod]
         public async Task UsersProfilesAndRbac_WorkEndToEnd()
         {
-            var username = "restricted_user_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            var username = "restricted_user_" + System.Guid.NewGuid().ToString("N").Substring(0, 6);
             var password = "Restricted!User2026";
 
             // Insert restricted user
@@ -1156,7 +1156,7 @@ namespace Wexflow.Server.Tests
                 {
                     username,
                     password,
-                    up = (int)Contracts.UserProfile.Restricted,
+                    up = (int)UserProfile.Restricted,
                     email = $"{username}@wexflow.local"
                 })))
             using (var resp = await _fx.Client.SendAsync(req))
@@ -1166,12 +1166,12 @@ namespace Wexflow.Server.Tests
             }
 
             // GetUser, SearchUsers, GetNonRestrictedUsers, SearchAdministrators
-            Contracts.User createdUser;
+            User createdUser;
             using (var req = _fx.CreateRequest(HttpMethod.Get, $"user?username={username}", _fx.AdminToken))
             using (var resp = await _fx.Client.SendAsync(req))
             {
                 Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
-                createdUser = JsonConvert.DeserializeObject<Contracts.User>(await resp.Content.ReadAsStringAsync());
+                createdUser = JsonConvert.DeserializeObject<User>(await resp.Content.ReadAsStringAsync());
                 Assert.IsNotNull(createdUser);
                 Assert.AreEqual(username, createdUser.Username);
             }
@@ -1275,7 +1275,7 @@ namespace Wexflow.Server.Tests
                     userId = createdUser.Id,
                     username,
                     email = $"{username}.updated@wexflow.local",
-                    up = (int)Contracts.UserProfile.Restricted
+                    up = (int)UserProfile.Restricted
                 })))
             using (var resp = await _fx.Client.SendAsync(req))
             {
@@ -1290,7 +1290,7 @@ namespace Wexflow.Server.Tests
                     username,
                     password,
                     email = $"{username}.updated@wexflow.local",
-                    up = (int)Contracts.UserProfile.Restricted
+                    up = (int)UserProfile.Restricted
                 })))
             using (var resp = await _fx.Client.SendAsync(req))
             {
@@ -1311,7 +1311,7 @@ namespace Wexflow.Server.Tests
         [TestMethod]
         public async Task AdministratorRbac_RestrictsSuperAdminAndUnassignedWorkflowActions()
         {
-            var stdAdminUsername = "std_admin_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            var stdAdminUsername = "std_admin_" + System.Guid.NewGuid().ToString("N").Substring(0, 6);
             var stdAdminPassword = "StdAdmin!Password2026";
             const int wfId = 47;
 
@@ -1339,7 +1339,7 @@ namespace Wexflow.Server.Tests
 
                 // SuperAdmin-only endpoints must return 401
                 using (var req = _fx.CreateRequest(HttpMethod.Post, "insert-user", stdAdminToken,
-                    WexflowServiceFixture.JsonContent(new { username = "blocked_u", password = "Password!2026", up = (int)Contracts.UserProfile.Restricted, email = "b@wexflow.local" })))
+                    WexflowServiceFixture.JsonContent(new { username = "blocked_u", password = "Password!2026", up = (int)UserProfile.Restricted, email = "b@wexflow.local" })))
                 using (var resp = await _fx.Client.SendAsync(req))
                 {
                     Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
@@ -1360,14 +1360,14 @@ namespace Wexflow.Server.Tests
 
                 // Cannot promote self to SuperAdministrator or modify/delete SuperAdministrator
                 using (var req = _fx.CreateRequest(HttpMethod.Post, "update-user", stdAdminToken,
-                    WexflowServiceFixture.JsonContent(new { userId = stdAdmin.GetDbId(), username = stdAdminUsername, password = stdAdminPassword, up = (int)Contracts.UserProfile.SuperAdministrator, email = "a@wexflow.local" })))
+                    WexflowServiceFixture.JsonContent(new { userId = stdAdmin.GetDbId(), username = stdAdminUsername, password = stdAdminPassword, up = (int)UserProfile.SuperAdministrator, email = "a@wexflow.local" })))
                 using (var resp = await _fx.Client.SendAsync(req))
                 {
                     Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
                 }
 
                 using (var req = _fx.CreateRequest(HttpMethod.Post, "update-username-email-user-profile", stdAdminToken,
-                    WexflowServiceFixture.JsonContent(new { userId = superAdmin.GetDbId(), username = _fx.SuperAdminUsername, email = "hacked@wexflow.local", up = (int)Contracts.UserProfile.Restricted })))
+                    WexflowServiceFixture.JsonContent(new { userId = superAdmin.GetDbId(), username = _fx.SuperAdminUsername, email = "hacked@wexflow.local", up = (int)UserProfile.Restricted })))
                 using (var resp = await _fx.Client.SendAsync(req))
                 {
                     Assert.AreEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
@@ -1450,7 +1450,7 @@ namespace Wexflow.Server.Tests
         [TestMethod]
         public async Task RecordsAndVersionFiles_WorkAndBlockPathTraversal()
         {
-            var outsideFile = Path.Combine(Path.GetTempPath(), $"outside_secret_{Guid.NewGuid():N}.txt");
+            var outsideFile = Path.Combine(Path.GetTempPath(), $"outside_secret_{System.Guid.NewGuid():N}.txt");
             File.WriteAllText(outsideFile, "do not delete");
 
             try
@@ -1587,12 +1587,12 @@ namespace Wexflow.Server.Tests
                 Assert.AreEqual("true", (await resp.Content.ReadAsStringAsync()).Trim());
             }
 
-            Contracts.Record[] records;
+            Record[] records;
             using (var req = _fx.CreateRequest(HttpMethod.Get, "search-records?s=IntegrationTestRecord", _fx.AdminToken))
             using (var resp = await _fx.Client.SendAsync(req))
             {
                 Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
-                records = JsonConvert.DeserializeObject<Contracts.Record[]>(await resp.Content.ReadAsStringAsync());
+                records = JsonConvert.DeserializeObject<Record[]>(await resp.Content.ReadAsStringAsync());
                 Assert.IsTrue(records.Length > 0);
             }
 
@@ -1651,7 +1651,7 @@ namespace Wexflow.Server.Tests
         [TestMethod]
         public async Task Notifications_WorkEndToEnd()
         {
-            var message = "TestNotification_" + Guid.NewGuid().ToString("N");
+            var message = "TestNotification_" + System.Guid.NewGuid().ToString("N");
 
             using (var req = _fx.CreateRequest(HttpMethod.Post, $"notify?a={_fx.SuperAdminUsername}&m={Uri.EscapeDataString(message)}", _fx.AdminToken))
             using (var resp = await _fx.Client.SendAsync(req))
@@ -1667,12 +1667,12 @@ namespace Wexflow.Server.Tests
                 Assert.AreEqual("true", (await resp.Content.ReadAsStringAsync()).Trim());
             }
 
-            Contracts.Notification[] notifications;
+            Notification[] notifications;
             using (var req = _fx.CreateRequest(HttpMethod.Get, $"search-notifications?a={_fx.SuperAdminUsername}&s={Uri.EscapeDataString(message)}", _fx.AdminToken))
             using (var resp = await _fx.Client.SendAsync(req))
             {
                 Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
-                notifications = JsonConvert.DeserializeObject<Contracts.Notification[]>(await resp.Content.ReadAsStringAsync());
+                notifications = JsonConvert.DeserializeObject<Notification[]>(await resp.Content.ReadAsStringAsync());
                 Assert.AreEqual(1, notifications.Length);
             }
 
